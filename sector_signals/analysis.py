@@ -25,6 +25,7 @@ class Plan:
     min_months: int = 120
     top: int = 3                # sectors held in the trading test
     cost: float = 0.001         # 0.10% of every dollar traded
+    window: int | None = None   # fit on only this many recent months; None means all since fit_start
 
 
 def ahead(returns: pd.DataFrame | pd.Series, horizon: int):
@@ -131,6 +132,8 @@ def forecasts(data: Dataset, plan: Plan) -> tuple[pd.DataFrame, pd.DataFrame]:
     for now in months:
         cutoff = now - pd.offsets.MonthEnd(plan.horizon)  # its target has just finished
         past_y, past_x = y.loc[:cutoff], x.loc[:cutoff]
+        if plan.window:
+            past_y, past_x = past_y.iloc[-plan.window:], past_x.iloc[-plan.window:]
         average.loc[now] = past_y.mean()
         guesses = []
         for name in x:
@@ -239,6 +242,79 @@ def run(data: Dataset, plan: Plan = Plan(), luck_draws: int = 200) -> dict:
 
 def tests_start(data: Dataset, plan: Plan):
     return data.sectors.loc[plan.fit_start:].index[0].date()
+
+
+# ---------- the second test: 2008 forward, short windows ----------
+# Matt asked for this on December 30, 2026, after seeing the first result. The main setting
+# (fit on 36 months, look 1 month ahead) was fixed before this test was run.
+RECENT_START = "2008-01"
+RECENT_MAIN = (36, 1)
+RECENT_GRID = [(24, 1), (36, 1), (60, 1), (24, 3), (36, 3), (60, 3)]
+
+
+def recent_plan(data: Dataset, window: int, ahead_months: int) -> Plan:
+    # The first forecast needs a full window of months whose outcomes are already known.
+    first = pd.Timestamp(RECENT_START) + pd.offsets.MonthEnd(window + ahead_months)
+    return Plan(horizon=ahead_months, fit_start=RECENT_START, holdout=str(first.to_period("M")),
+                min_months=window, window=window)
+
+
+def rolling_pairs(data: Dataset, plan: Plan) -> pd.DataFrame:
+    """Each indicator alone: did its rolling forecast point the right way in the month after?"""
+    y = target(data, plan.horizon)
+    rows = []
+    for name in data.indicators:
+        one = Dataset(data.sectors, data.market, data.indicators[[name]], "")
+        model, average = forecasts(one, plan)
+        for sector in y:
+            lean = (model[sector] - average[sector]).astype(float)
+            pair = pd.concat([lean, y[sector].reindex(lean.index) - average[sector]], axis=1).dropna()
+            if len(pair) < 30:
+                continue
+            gain = (pair.iloc[:, 0] * pair.iloc[:, 1]).values  # above zero when the lean was right
+            _, t, _ = mean_test(gain, plan.horizon - 1)
+            rows.append(dict(indicator=name, sector=sector, months=len(pair), t=t,
+                             p=0.5 * math.erfc(t / math.sqrt(2))))
+    out = pd.DataFrame(rows)
+    out["q"] = false_discovery(out["p"])
+    out["held_up"] = out["q"] < plan.fdr
+    return out
+
+
+def mean_test(x: np.ndarray, lags: int) -> tuple[float, float, float]:
+    """Is the average above zero? Newey-West error, for months that overlap."""
+    d = x - x.mean()
+    total = d @ d
+    for lag in range(1, lags + 1):
+        total += 2 * (1 - lag / (lags + 1)) * (d[lag:] @ d[:-lag])
+    error = math.sqrt(total) / len(x)
+    t = x.mean() / error
+    return x.mean(), t, math.erfc(abs(t) / math.sqrt(2))
+
+
+def recent_run(data: Dataset) -> dict:
+    settings = []
+    for window, months_ahead in RECENT_GRID:
+        plan = recent_plan(data, window, months_ahead)
+        pairs = rolling_pairs(data, plan)
+        model, average = forecasts(data, plan)
+        # Compared with guessing "same as the market", since a short-window average is itself noisy.
+        score = forecast_score(data, plan, model, average * 0)
+        test, stats = trading_test(data, plan, model)
+        settings.append({
+            "window": window, "ahead": months_ahead, "main": (window, months_ahead) == RECENT_MAIN,
+            "first_forecast": plan.holdout, "months_scored": stats["months"],
+            "windows_that_do_not_overlap": round(stats["months"] / window, 1),
+            "pairs": len(pairs), "held_up": int(pairs["held_up"].sum()),
+            "best": json_rows(pairs.sort_values("p").head(3)),
+            "forecast_score": float(score["ALL"]),
+            "picks": stats["indicator_pick"], "market": stats["market"],
+            "gap_range": stats["gap_range"]})
+    recent = data.indicators.loc[RECENT_START:]
+    return {"start": RECENT_START, "end": str(data.market.last_valid_index().date()),
+            "months": int(data.market.loc[RECENT_START:].notna().sum()),
+            "indicators": [k for k in recent if recent[k].notna().sum() >= 60],
+            "settings": settings}
 
 
 def json_rows(frame: pd.DataFrame) -> list[dict]:

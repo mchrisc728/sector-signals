@@ -7,6 +7,7 @@ lag 1. Daily market yields are known the same day: lag 0.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 
 import pandas as pd
 
@@ -119,3 +120,21 @@ def from_packages() -> Dataset:
     })
     return Dataset(sectors, market, indicators.reindex(market.index),
                    "history bundled with linearmodels, arch and statsmodels")
+
+
+def from_packages_recent() -> Dataset:
+    """The packaged history, with two gaps filled for the 2008-forward test.
+
+    official_2006_2017.csv holds the Fed's broad dollar index and the BLS unemployment rate, both
+    public domain, copied from the publishers' own pages on December 30, 2026. The unemployment
+    rate is the seasonally adjusted one, so its old values have been revised slightly.
+    """
+    data = from_packages()
+    extra = pd.read_csv(Path(__file__).with_name("official_2006_2017.csv"), index_col="month")
+    extra.index = pd.to_datetime(extra.index) + pd.offsets.MonthEnd(0)
+    extra = extra.asfreq("ME")
+    indicators = data.indicators.assign(
+        jobs=known(extra["unemployment"] - extra["unemployment"].shift(12), 1),
+        dollar=known(pct_12m(extra["dollar"]), 1))
+    return Dataset(data.sectors, data.market, indicators,
+                   data.note + ", plus official dollar and unemployment figures")

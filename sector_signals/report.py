@@ -1,9 +1,11 @@
 """Writes the results page. Every sentence with a number in it is built from the results."""
 from __future__ import annotations
 
+from datetime import date
 from html import escape
 
 from .features import LABELS
+from .sources import SECTOR_NAMES
 
 CSS = """
 :root{color-scheme:light dark;--bg:light-dark(#ffffff,#10191e);--ink:light-dark(#121212,#eef2f4);
@@ -25,7 +27,7 @@ section{border-top:1px solid var(--rule);padding:26px 0 8px;margin-top:26px}
 .maps{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:28px}
 .scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:14px;font-variant-numeric:tabular-nums}
 th{font-weight:600;text-align:left;vertical-align:bottom}td,th{padding:7px 8px 7px 0;border-bottom:1px solid var(--rule)}
-.num{text-align:right}.heat{table-layout:fixed}.heat td,.heat th{border:2px solid var(--bg);padding:5px 1px;text-align:center;font-size:13px}
+.num{text-align:right}.main td{font-weight:600;background:var(--panel)}.heat{table-layout:fixed}.heat td,.heat th{border:2px solid var(--bg);padding:5px 1px;text-align:center;font-size:13px}
 .heat th:first-child{text-align:left;width:31%;font-weight:400}.heat thead th{height:118px;font-weight:400}
 .heat thead span{writing-mode:vertical-rl;transform:rotate(180deg);line-height:1.1}
 .key{display:flex;gap:8px;align-items:center;font-size:13px;color:var(--soft);margin:10px 0}
@@ -48,6 +50,10 @@ document.addEventListener('focusin',e=>{const c=e.target.closest('[data-tip]');i
 
 def percent(x: float, digits: int = 1) -> str:
     return f"{x * 100:.{digits}f}%"
+
+
+def month_name(day: str) -> str:
+    return date.fromisoformat(day).strftime("%B %Y")
 
 
 def shade(t: float | None) -> str:
@@ -75,13 +81,42 @@ def heat(result: dict, column: str, title: str) -> str:
             f"<thead><tr><th></th>{head}</tr></thead><tbody>{body}</tbody></table></div></div>")
 
 
-def page(r: dict) -> str:
+def recent_section(recent: dict, power: dict | None) -> str:
+    main = next(s for s in recent["settings"] if s["main"])
+    trailed = sum(s["picks"]["yearly_return"] < s["market"]["yearly_return"] for s in recent["settings"])
+    low, high = main["gap_range"]
+    rows = "".join(
+        f"<tr{' class=main' if s['main'] else ''}><td>{s['window']} months{' (main)' if s['main'] else ''}</td>"
+        f"<td>{s['ahead']} month{'s' if s['ahead'] > 1 else ''}</td><td class=num>{s['months_scored']}</td>"
+        f"<td class=num>{s['held_up']} of {s['pairs']}</td><td class=num>{percent(s['picks']['yearly_return'])}</td>"
+        f"<td class=num>{percent(s['market']['yearly_return'])}</td></tr>" for s in recent["settings"])
+    extra = [s for s in recent["settings"] if not s["main"] and s["held_up"]]
+    names = "; ".join(f"{SECTOR_NAMES[b['sector']].lower()} with \u201c{LABELS[b['indicator']].lower()}\u201d "
+                      f"on {s['window']}-month windows" for s in extra for b in s["best"] if b["held_up"])
+    odds = ""
+    if power:
+        now, later = [c for c in power["cases"] if c["link"] > 0]
+        odds = (f"<p>How easily could it miss something real? In {power['runs']} trials on made-up data with one strong link "
+                f"planted ({percent(now['link'], 0)} a month for a usual-sized move), this test caught it {percent(now['caught'], 0)} "
+                f"of the time with {now['months_scored']} scored months, and {percent(later['caught'], 0)} with the "
+                f"{later['months_scored']} that data to November 2026 would give.</p>")
+    return f"""<section><h2>2008 forward, on short windows</h2>
+<p>This run ignores everything before 2008. Each month it fits on only the last {main['window']} months, forecasts the next {main['ahead']}, then slides forward. {'No link held up' if not main['held_up'] else str(main['held_up']) + ' links held up'} at that setting, and the indicator picks returned {percent(main['picks']['yearly_return'])} a year against {percent(main['market']['yearly_return'])} for the whole market.</p>
+<div class=scroll><table><thead><tr><th>Fit on the last</th><th>Look ahead</th><th class=num>Months scored</th><th class=num>Links that held up</th><th class=num>Picks, a year</th><th class=num>Market, a year</th></tr></thead><tbody>{rows}</tbody></table></div>
+<p>The main setting was fixed before the run. The picks trailed the market in {trailed} of {len(recent['settings'])} settings.{(' Other settings each turned up one link: ' + names + '. Neither showed up at the main setting, and a lone find in 96 tries is what luck looks like.') if names else ''}</p>
+<p>This is very little data. Sector returns here stop in {month_name(recent['end'])}, so there are {recent['months']} months in all, {main['months_scored']} of them scored, and only about {main['windows_that_do_not_overlap']:.0f} separate {main['window']}-month windows. The market rose through nearly all of it. The yearly gap to the market is likely between {percent(low)} and {percent(high)}, so this says the method did badly in those years, not that it always would.</p>{odds}</section>
+"""
+
+
+def page(r: dict, recent: dict | None = None, power: dict | None = None) -> str:
     plan, trade, luck = r["plan"], r["trading"], r["luck"]
     pick, market = trade["indicator_pick"], trade["market"]
     fit_end = int(plan["holdout"][:4]) - (1 if plan["holdout"].endswith("-01") else 0)
     held = f"{plan['holdout'][:4]} to {r['last_month'][:4]}"
     headline = ("None of the links held up in later years" if r["confirmed"] == 0 else
                 f"{r['confirmed']} of {r['pairs']} links held up in later years")
+    if recent and r["confirmed"] == 0 and not any(s["held_up"] for s in recent["settings"] if s["main"]):
+        headline = "No link held up, over decades or since 2008"
     carried = [t for t in r["tests"] if t["carried"]]
     direction = lambda slope: "beat" if slope > 0 else "trailed"
     rows = "".join(
@@ -110,6 +145,7 @@ def page(r: dict) -> str:
                                (r["carried"], f"passed in the fit years, to {fit_end}", 0),
                                (r["same_direction"], f"of those pointed the same way in {held}", 0),
                                (r["confirmed"], "held up after allowing for luck", 1)))
+    long_label = f"<p><strong>The long test, looking {plan['horizon']} months ahead</strong></p>" if recent else ""
     return f"""<!DOCTYPE html>
 <html lang=en><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
 <title>Sector signals: first results</title>
@@ -117,11 +153,12 @@ def page(r: dict) -> str:
 <link rel=stylesheet href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Source+Serif+4:wght@600&display=swap">
 <style>{CSS}</style></head><body><div id=tip role=status></div><main><div class=tab></div>
 <div class=lead><div><h1>{headline}</h1>
-<p>This test asks whether broad indicators, such as interest rates or inflation, came before a stock sector beat or trailed the market over the next {plan['horizon']} months.</p>
-<p class=soft>US stocks, {r['first_month'][:7]} to {r['last_month'][:7]}. Research only. It is not advice, and past links are not forecasts.</p></div>
-<div class=funnel>{funnel}</div></div>
+<p>This test asks whether broad indicators, such as interest rates or inflation, came before a stock sector beat or trailed the market over the {'months that followed' if recent else 'next ' + str(plan['horizon']) + ' months'}.</p>
+<p class=soft>US stocks, {month_name(r['first_month'])} to {month_name(r['last_month'])}. Research only. It is not advice, and past links are not forecasts.</p></div>
+<div class=funnel>{long_label}{funnel}</div></div>
 
-<section><h2>What the regressions show</h2>
+{recent_section(recent, power) if recent else ""}
+<section><h2>{"The long test: what the regressions show" if recent else "What the regressions show"}</h2>
 <p>Each number is a t value: how far the link stands out from noise. Beyond about 2 in either direction looks interesting alone, but with {r['pairs']} tries a few will do so by luck. Compare the two maps: a real link would keep its color.</p>
 <div class=key><i style="{shade(4)}"></i>Sector beat the market after a higher reading <i style="{shade(-4)}"></i>Sector trailed it</div>
 <div class=maps>{heat(r, "t", f"Fit years, to {fit_end}")}{heat(r, "held_t", f"Held-out years, {held}")}</div></section>

@@ -1,0 +1,341 @@
+{
+ "start": "2008-01",
+ "end": "2017-03-31",
+ "months": 111,
+ "indicators": [
+  "rate_change",
+  "curve",
+  "credit",
+  "inflation",
+  "jobs",
+  "oil",
+  "market",
+  "dollar"
+ ],
+ "settings": [
+  {
+   "window": 24,
+   "ahead": 1,
+   "main": false,
+   "first_forecast": "2010-01",
+   "months_scored": 86,
+   "windows_that_do_not_overlap": 3.6,
+   "pairs": 96,
+   "held_up": 1,
+   "best": [
+    {
+     "indicator": "rate_change",
+     "sector": "Shops",
+     "months": 86,
+     "t": 3.101357115576741,
+     "p": 0.0009631790763763965,
+     "q": 0.09246519133213407,
+     "held_up": true
+    },
+    {
+     "indicator": "curve",
+     "sector": "Money",
+     "months": 86,
+     "t": 2.293016868340548,
+     "p": 0.01092351691227133,
+     "q": 0.5243288117890239,
+     "held_up": false
+    },
+    {
+     "indicator": "rate_change",
+     "sector": "Manuf",
+     "months": 86,
+     "t": 1.626050495609942,
+     "p": 0.051969456923579904,
+     "q": 0.9946734203507543,
+     "held_up": false
+    }
+   ],
+   "forecast_score": -0.09517123880070799,
+   "picks": {
+    "yearly_return": 0.09968844917955466,
+    "yearly_swing": 0.13809001390495118,
+    "worst_fall": -0.177645500814141
+   },
+   "market": {
+    "yearly_return": 0.14136206690079645,
+    "yearly_swing": 0.12953956772360767,
+    "worst_fall": -0.17709692743095928
+   },
+   "gap_range": [
+    -0.07647003623914944,
+    0.0072899348095370785
+   ]
+  },
+  {
+   "window": 36,
+   "ahead": 1,
+   "main": true,
+   "first_forecast": "2011-01",
+   "months_scored": 74,
+   "windows_that_do_not_overlap": 2.1,
+   "pairs": 96,
+   "held_up": 0,
+   "best": [
+    {
+     "indicator": "curve",
+     "sector": "Money",
+     "months": 74,
+     "t": 1.8868979250940328,
+     "p": 0.029587028128296264,
+     "q": 0.9986929861635957,
+     "held_up": false
+    },
+    {
+     "indicator": "dollar",
+     "sector": "NoDur",
+     "months": 74,
+     "t": 1.6236865896058295,
+     "p": 0.05222135727405269,
+     "q": 0.9986929861635957,
+     "held_up": false
+    },
+    {
+     "indicator": "jobs",
+     "sector": "Shops",
+     "months": 74,
+     "t": 1.578604898820273,
+     "p": 0.05721335515781577,
+     "q": 0.9986929861635957,
+     "held_up": false
+    }
+   ],
+   "forecast_score": -0.06192844799317632,
+   "picks": {
+    "yearly_return": 0.07418287075935903,
+    "yearly_swing": 0.11922574090601556,
+    "worst_fall": -0.14874522456063133
+   },
+   "market": {
+    "yearly_return": 0.12612620239064243,
+    "yearly_swing": 0.11815063092637557,
+    "worst_fall": -0.17709692743095917
+   },
+   "gap_range": [
+    -0.08408115778755877,
+    -0.01640014377701014
+   ]
+  },
+  {
+   "window": 60,
+   "ahead": 1,
+   "main": false,
+   "first_forecast": "2013-01",
+   "months_scored": 50,
+   "windows_that_do_not_overlap": 0.8,
+   "pairs": 96,
+   "held_up": 1,
+   "best": [
+    {
+     "indicator": "inflation",
+     "sector": "Shops",
+     "months": 50,
+     "t": 3.1514963366714457,
+     "p": 0.000812181001429845,
+     "q": 0.07796937613726512,
+     "held_up": true
+    },
+    {
+     "indicator": "rate_change",
+     "sector": "Shops",
+     "months": 50,
+     "t": 2.640876391557898,
+     "p": 0.004134594147248928,
+     "q": 0.19846051906794854,
+     "held_up": false
+    },
+    {
+     "indicator": "curve",
+     "sector": "Shops",
+     "months": 50,
+     "t": 1.5578868994049568,
+     "p": 0.05963003063588539,
+     "q": 0.9928940513792477,
+     "held_up": false
+    }
+   ],
+   "forecast_score": -0.02334596332329264,
+   "picks": {
+    "yearly_return": 0.11172695273479927,
+    "yearly_swing": 0.11528272545441297,
+    "worst_fall": -0.156449203295001
+   },
+   "market": {
+    "yearly_return": 0.13901707188253676,
+    "yearly_swing": 0.10533696740480432,
+    "worst_fall": -0.09076828916643986
+   },
+   "gap_range": [
+    -0.056996624721914524,
+    0.006876555395698238
+   ]
+  },
+  {
+   "window": 24,
+   "ahead": 3,
+   "main": false,
+   "first_forecast": "2010-03",
+   "months_scored": 84,
+   "windows_that_do_not_overlap": 3.5,
+   "pairs": 96,
+   "held_up": 0,
+   "best": [
+    {
+     "indicator": "dollar",
+     "sector": "NoDur",
+     "months": 82,
+     "t": 2.748929913809661,
+     "p": 0.0029895084606355146,
+     "q": 0.16097576302285516,
+     "held_up": false
+    },
+    {
+     "indicator": "oil",
+     "sector": "NoDur",
+     "months": 82,
+     "t": 2.6633534084700403,
+     "p": 0.0038683056364707336,
+     "q": 0.16097576302285516,
+     "held_up": false
+    },
+    {
+     "indicator": "curve",
+     "sector": "Money",
+     "months": 82,
+     "t": 2.5737262164274055,
+     "p": 0.005030492594464224,
+     "q": 0.16097576302285516,
+     "held_up": false
+    }
+   ],
+   "forecast_score": -0.2741737636605832,
+   "picks": {
+    "yearly_return": 0.08712581387331575,
+    "yearly_swing": 0.16001428001018406,
+    "worst_fall": -0.2696796805679791
+   },
+   "market": {
+    "yearly_return": 0.12957262395731983,
+    "yearly_swing": 0.1293118954957174,
+    "worst_fall": -0.17709692743095917
+   },
+   "gap_range": [
+    -0.0743976074963108,
+    0.0046802667581781945
+   ]
+  },
+  {
+   "window": 36,
+   "ahead": 3,
+   "main": false,
+   "first_forecast": "2011-03",
+   "months_scored": 72,
+   "windows_that_do_not_overlap": 2.0,
+   "pairs": 96,
+   "held_up": 0,
+   "best": [
+    {
+     "indicator": "jobs",
+     "sector": "Manuf",
+     "months": 70,
+     "t": 2.0787072896682375,
+     "p": 0.018822131280981383,
+     "q": 0.6546766313343849,
+     "held_up": false
+    },
+    {
+     "indicator": "dollar",
+     "sector": "NoDur",
+     "months": 70,
+     "t": 2.0088168580708317,
+     "p": 0.0222782798790592,
+     "q": 0.6546766313343849,
+     "held_up": false
+    },
+    {
+     "indicator": "curve",
+     "sector": "Money",
+     "months": 70,
+     "t": 1.712226093830915,
+     "p": 0.043427505234933876,
+     "q": 0.6546766313343849,
+     "held_up": false
+    }
+   ],
+   "forecast_score": -0.15130060141483503,
+   "picks": {
+    "yearly_return": 0.08074940921273743,
+    "yearly_swing": 0.1255004066625801,
+    "worst_fall": -0.15585402625013078
+   },
+   "market": {
+    "yearly_return": 0.12252955332691817,
+    "yearly_swing": 0.11935143976387091,
+    "worst_fall": -0.17709692743095928
+   },
+   "gap_range": [
+    -0.07910787491869677,
+    0.001505405158990055
+   ]
+  },
+  {
+   "window": 60,
+   "ahead": 3,
+   "main": false,
+   "first_forecast": "2013-03",
+   "months_scored": 48,
+   "windows_that_do_not_overlap": 0.8,
+   "pairs": 96,
+   "held_up": 0,
+   "best": [
+    {
+     "indicator": "rate_change",
+     "sector": "Manuf",
+     "months": 46,
+     "t": 3.0534618332744268,
+     "p": 0.0011310874789193395,
+     "q": 0.1085843979762566,
+     "held_up": false
+    },
+    {
+     "indicator": "market",
+     "sector": "Hlth",
+     "months": 46,
+     "t": 2.451575345845017,
+     "p": 0.007111620284376946,
+     "q": 0.2507133387336469,
+     "held_up": false
+    },
+    {
+     "indicator": "inflation",
+     "sector": "Shops",
+     "months": 46,
+     "t": 2.3834288319842893,
+     "p": 0.00857610030352858,
+     "q": 0.2507133387336469,
+     "held_up": false
+    }
+   ],
+   "forecast_score": -0.07021159346457218,
+   "picks": {
+    "yearly_return": 0.112772103085935,
+    "yearly_swing": 0.11704983684579733,
+    "worst_fall": -0.1257840843774629
+   },
+   "market": {
+    "yearly_return": 0.13032769169645908,
+    "yearly_swing": 0.1065297790750888,
+    "worst_fall": -0.09076828916643953
+   },
+   "gap_range": [
+    -0.04310844783399702,
+    0.014172058661990667
+   ]
+  }
+ ]
+}

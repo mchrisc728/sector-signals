@@ -14,6 +14,10 @@ Checked on December 30, 2026. Prices and terms change, so check the linked page 
 | Consumer prices, not seasonally adjusted | [BLS](https://www.bls.gov/developers/api_faqs.htm) | 1948 as loaded | No, by design | Yes, [public domain](https://www.bls.gov/opub/copyright-information.htm) | Yes, cite BLS |
 | Unemployment rate, not seasonally adjusted | BLS | 1948 | Rarely | Yes | Yes |
 
+**Coming change:** the Fed says it will retire the ready-made download that the yields come from on March 31, 2027, and
+the whole [Data Download Program](https://www.federalreserve.gov/releases/h15) on July 1, 2027. The loader will need a new
+source for yields before then, most likely the Treasury's own yearly files.
+
 BLS allows 25 requests a day and ten years a request without a key. The first run uses eight.
 
 The two BLS series are the unadjusted ones on purpose. The seasonally adjusted versions are reworked every
@@ -30,6 +34,7 @@ it sees, so this will show for itself.
 | FRED's high-yield spread | [Cut to three years of history](https://fred.stlouisfed.org/data/BAMLH0A0HYM2) in April 2026, and ICE bars copying it. |
 | [Alpha Vantage](https://alphavantage.co/terms_of_service) | Personal use only, 25 requests a day free, needs a key. |
 | [Tiingo Starter](https://www.tiingo.com/blog/best-stock-price-api/) | The best free route to daily **ETF** prices: 30+ years, 1,000 requests a day. Needs an account. I could not find its full storage terms. |
+| [ChartRow](https://chartrow.com/terms) and similar chart sites | They show monthly sector ETF returns, but the terms allow on-screen viewing only and bar storing or compiling them. |
 | [SEC EDGAR](https://www.sec.gov/os/accessing-edgar-data) | Free company filings. Machine-readable accounts begin about 2009, and turning them into sector earnings is a project of its own. |
 | [Philadelphia Fed real-time data](https://www.philadelphiafed.org/surveys-and-data/real-time-data-research/first-second-third) | First-published values for jobs and prices. Worth adding if payrolls are wanted. Check its terms first. |
 
@@ -45,3 +50,8 @@ it sees, so this will show for itself.
 
 **Suggested order:** pay for nothing yet. The free set covers every indicator asked for. If the fresh years show
 something, Sharadar is the first one that answers a new question.
+
+## Sites the first live download needs
+
+`mba.tuck.dartmouth.edu` (sector returns, the one that matters most), `www.federalreserve.gov`, `www.eia.gov` and
+`api.bls.gov`.

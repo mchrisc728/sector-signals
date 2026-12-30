@@ -15,13 +15,31 @@ The nearest miss: after unemployment rose, cars and durables tended to beat the 
 the later one fell short of the bar. Looking 12 months ahead instead of 3, that same link did pass (t 2.9). It
 rests on the 2009 rebound, though: leave out readings from October 2008 on and it vanishes (t 0.3).
 
-Open `results/index.html` for the full page. Its numbers are in `results/results.json`.
+## Second result: 2008 forward, short windows
+
+**No link held up here either.** This run uses nothing before 2008, fits on only the last 36 months, looks 1
+month ahead and slides forward. None of 96 pairs held up. The picks returned 7.4% a year against 12.6% for the market, and
+trailed it in all six window settings tried.
+
+It is thin evidence: 111 months in all, 74 of them scored, and about two separate 36-month windows. Sector
+returns stop in March 2017. Adding April 2017 to today would give roughly two and a half times as many scored months.
+
+It could also miss something real. On made-up data with one strong link planted, this test caught it 13% of the time
+with 74 scored months, and 32% with the 190 that data to November 2026 would give (`tools/short_window_power.py`). Short
+windows need strong links or a lot of months.
+
+The 36-month window is a middle choice: 24 months leaves very few points for each line, and 60 leaves only 50 months to
+score. One month ahead keeps outcomes from overlapping. That setting was fixed before the run; the other five are in
+`results/recent.json`.
+
+Open `results/index.html` for the full page. The numbers are in `results/results.json` and `results/recent.json`.
 
 ## Run it
 
 ```
 python -m pip install -r requirements.txt
 python -m sector_signals analyze                 # uses real history that ships inside three Python packages
+python -m sector_signals recent                  # the 2008-forward test on short windows
 python -m sector_signals collect --store data    # downloads the free sources; run it again to add what is new
 python -m sector_signals analyze --store data    # the same test on what you collected
 ```
@@ -58,7 +76,9 @@ the collector uses is re-estimated by the Fed each month, and sectors are indust
 
 ## Data rules
 
-No source data is in this repository, and none may be added: the sector returns may not be redistributed. The
+The sector returns may not be redistributed, so none are in this repository and none may be added. The one data file
+here, `sector_signals/official_2006_2017.csv`, holds public domain figures from the Federal Reserve (dollar index)
+and the Bureau of Labor Statistics (unemployment). The
 results page shows test statistics only. `data/` is ignored by git.
 
 ## Layout

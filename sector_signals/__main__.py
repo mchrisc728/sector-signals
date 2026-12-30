@@ -1,4 +1,4 @@
-"""python -m sector_signals collect | analyze"""
+"""python -m sector_signals collect | analyze | recent"""
 from __future__ import annotations
 
 import argparse
@@ -15,6 +15,12 @@ from .store import Store
 FRESH_HOLDOUT = "2017-04"
 
 
+def write_page(out: Path) -> None:
+    """One page from whatever results are saved: the long test, and the recent one if it was run."""
+    saved = lambda name: json.loads((out / name).read_text()) if (out / name).exists() else None
+    (out / "index.html").write_text(report.page(saved("results.json"), saved("recent.json"), saved("power.json")))
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="sector_signals", description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -25,6 +31,8 @@ def main(argv=None) -> int:
     a.add_argument("--as-of", help="use only values first seen by this date")
     a.add_argument("--out", default="results")
     a.add_argument("--draws", type=int, default=200, help="repeats in the luck check")
+    r = commands.add_parser("recent", help="the 2008-forward test on short windows; rewrites the page with both")
+    r.add_argument("--out", default="results")
     args = parser.parse_args(argv)
 
     if args.command == "collect":
@@ -35,6 +43,16 @@ def main(argv=None) -> int:
             print(f"FAILED {name}: {error}", file=sys.stderr)
         return 1 if summary["failed"] else 0
 
+    if args.command == "recent":
+        out = Path(args.out)
+        result = analysis.recent_run(features.from_packages_recent())
+        (out / "recent.json").write_text(json.dumps(result, indent=1, default=float))
+        write_page(out)
+        main_setting = next(s for s in result["settings"] if s["main"])
+        print(f"{main_setting['held_up']} of {main_setting['pairs']} links held up over "
+              f"{main_setting['months_scored']} scored months. See {out / 'index.html'}")
+        return 0
+
     if args.store:
         data = features.from_store(Store(args.store), args.as_of)
         plan = analysis.Plan(holdout=FRESH_HOLDOUT)
@@ -44,7 +62,7 @@ def main(argv=None) -> int:
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     (out / "results.json").write_text(json.dumps(result, indent=1, default=float))
-    (out / "index.html").write_text(report.page(result))
+    write_page(out)
     print(f"{result['pairs']} pairs tried, {result['carried']} passed in the fit years, "
           f"{result['confirmed']} held up afterwards. See {out / 'index.html'}")
     return 0

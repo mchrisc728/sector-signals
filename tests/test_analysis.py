@@ -151,3 +151,59 @@ def test_the_unemployment_link_rests_on_the_2009_rebound():
     t = lambda rows: analysis.slope_test(rows.values[:, 0], rows.values[:, 1], 13)[1]
     assert t(pair) == pytest.approx(2.9, abs=0.05)
     assert t(pair.loc[:"2008-09"]) == pytest.approx(0.3, abs=0.05)
+
+
+def test_a_short_window_uses_only_its_own_months():
+    data = made_up(link=0.01)
+    plan = analysis.recent_plan(data, 36, 1)
+    now = pd.Timestamp("2014-06-30")
+    changed = Dataset(data.sectors.copy(), data.market.copy(), data.indicators.copy(), "")
+    # In June 2014 the 36 newest finished rows are June 2011 (paid off in July 2011) to May 2014.
+    changed.sectors.loc[:"2011-06-30"] = 0.4
+    changed.indicators.loc[:"2011-05-31"] += 50
+    a, b = analysis.forecasts(data, plan)[0], analysis.forecasts(changed, plan)[0]
+    pd.testing.assert_series_equal(a.loc[now], b.loc[now])
+    assert not a.loc["2014-05-31"].equals(b.loc["2014-05-31"])
+
+
+def test_the_recent_test_starts_after_one_full_window():
+    plan = analysis.recent_plan(None, 36, 1)
+    assert (plan.fit_start, plan.holdout) == ("2008-01", "2011-01")   # Jan 2008 to Dec 2010 is 36 months
+    assert analysis.recent_plan(None, 24, 3).holdout == "2010-03"
+
+
+def test_mean_test_matches_statsmodels():
+    sm = pytest.importorskip("statsmodels.api")
+    x = np.random.default_rng(6).standard_normal(80).cumsum() * .1 + .2
+    fit = sm.OLS(x, np.ones(80)).fit(cov_type="HAC", cov_kwds={"maxlags": 2, "use_correction": False})
+    assert analysis.mean_test(x, 2)[1:] == pytest.approx((fit.tvalues[0], fit.pvalues[0]))
+
+
+def test_short_windows_find_a_very_strong_link():
+    """Weaker links are often missed: tools/short_window_power.py measures how often."""
+    data = made_up(link=0.05)
+    found = analysis.rolling_pairs(data, analysis.recent_plan(data, 36, 1))
+    kept = found[found["held_up"]]
+    assert ("curve", SECTORS[0]) in list(zip(kept["indicator"], kept["sector"]))
+
+
+def test_recent_data_fills_the_two_gaps_and_nothing_else():
+    pytest.importorskip("linearmodels"), pytest.importorskip("arch")
+    from sector_signals.features import from_packages, from_packages_recent
+    old, new = from_packages(), from_packages_recent()
+    same = [c for c in old.indicators if c != "jobs"]
+    pd.testing.assert_frame_equal(old.indicators[same], new.indicators[same])
+    assert new.indicators.loc["2008":"2017-03"].notna().all().all()
+    # The packaged quarterly rate and the official monthly one should tell the same story.
+    both = pd.concat([old.indicators["jobs"], new.indicators["jobs"]], axis=1).dropna()
+    assert both.corr().iloc[0, 1] > 0.95
+
+
+def test_the_page_shows_both_tests_and_the_saved_page_is_current():
+    import json
+    from pathlib import Path
+    out = Path(__file__).parents[1] / "results"
+    saved = [json.loads((out / f"{name}.json").read_text()) for name in ("results", "recent", "power")]
+    html = report.page(*saved)
+    assert "2008 forward, on short windows" in html and "The long test" in html
+    assert html == (out / "index.html").read_text()
