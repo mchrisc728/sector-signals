@@ -1,0 +1,174 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Collects market and economic history into a private S3 bucket. Read aws/README.md first.
+
+Parameters:
+  ScheduleState:
+    Type: String
+    Default: DISABLED
+    AllowedValues: [DISABLED, ENABLED]
+    Description: The weekly run stays off until this is ENABLED.
+  AlertEmail:
+    Type: String
+    Default: ""
+    Description: Optional. Gets a mail when a run fails.
+  PandasLayer:
+    Type: AWS::SSM::Parameter::Value<String>
+    Default: /aws/service/aws-sdk-pandas/3.19.0/py3.13/x86_64/layer-arn
+    Description: AWS's own pandas layer, looked up by name.
+
+Conditions:
+  HasEmail: !Not [!Equals [!Ref AlertEmail, ""]]
+
+Resources:
+  Data:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      VersioningConfiguration: {Status: Enabled}
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: {SSEAlgorithm: AES256}
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      LifecycleConfiguration:
+        Rules:
+          - Id: drop-old-copies
+            Status: Enabled
+            NoncurrentVersionExpiration: {NoncurrentDays: 90}
+          - Id: drop-query-results
+            Status: Enabled
+            Prefix: athena/
+            ExpirationInDays: 7
+
+  CollectorRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - {Effect: Allow, Principal: {Service: lambda.amazonaws.com}, Action: "sts:AssumeRole"}
+      Policies:
+        - PolicyName: collect
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: ["s3:GetObject", "s3:PutObject"]
+                Resource: !Sub "${Data.Arn}/store/*"
+              # Without ListBucket, S3 answers "access denied" for a file that isn't there yet.
+              - {Effect: Allow, Action: "s3:ListBucket", Resource: !GetAtt Data.Arn}
+              - Effect: Allow
+                Action: ["logs:CreateLogStream", "logs:PutLogEvents"]
+                Resource: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${AWS::StackName}-collect:*"
+
+  CollectorLogs:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${AWS::StackName}-collect"
+      RetentionInDays: 30
+
+  Collector:
+    Type: AWS::Lambda::Function
+    DependsOn: CollectorLogs
+    Properties:
+      FunctionName: !Sub "${AWS::StackName}-collect"
+      Runtime: python3.13
+      Architectures: [x86_64]
+      Handler: handler.handler
+      Code: ../build/collector  # `aws cloudformation package` uploads this folder
+      Layers: [!Ref PandasLayer]
+      Role: !GetAtt CollectorRole.Arn
+      MemorySize: 1024
+      Timeout: 600
+      Environment:
+        Variables: {STORE: !Sub "s3://${Data}/store"}
+
+  ScheduleRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - {Effect: Allow, Principal: {Service: scheduler.amazonaws.com}, Action: "sts:AssumeRole"}
+      Policies:
+        - PolicyName: start-collector
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - {Effect: Allow, Action: "lambda:InvokeFunction", Resource: !GetAtt Collector.Arn}
+
+  Weekly:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      ScheduleExpression: cron(0 7 ? * MON *)
+      ScheduleExpressionTimezone: America/New_York
+      State: !Ref ScheduleState
+      FlexibleTimeWindow: {Mode: "OFF"}
+      Target:
+        Arn: !GetAtt Collector.Arn
+        RoleArn: !GetAtt ScheduleRole.Arn
+        RetryPolicy: {MaximumRetryAttempts: 0}
+
+  Alerts:
+    Type: AWS::SNS::Topic
+    Condition: HasEmail
+    Properties:
+      Subscription:
+        - {Protocol: email, Endpoint: !Ref AlertEmail}
+
+  FailedRun:
+    Type: AWS::CloudWatch::Alarm
+    Condition: HasEmail
+    Properties:
+      AlarmDescription: A collecting run failed, wholly or for one source.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions: [{Name: FunctionName, Value: !Ref Collector}]
+      Statistic: Sum
+      Period: 3600
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Alerts]
+
+  Catalog:
+    Type: AWS::Glue::Database
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseInput: {Name: sector_signals}
+
+  Observations:
+    Type: AWS::Glue::Table
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref Catalog
+      TableInput:
+        Name: observations
+        TableType: EXTERNAL_TABLE
+        Parameters:
+          classification: parquet
+          projection.enabled: "true"
+          projection.series.type: enum
+          projection.series.values: "sector_NoDur,sector_Durbl,sector_Manuf,sector_Enrgy,sector_Chems,sector_BusEq,sector_Telcm,sector_Utils,sector_Shops,sector_Hlth,sector_Money,sector_Other,market_excess,bill_return,yield_1y,yield_10y,credit_spread,dollar_old,dollar_new,oil_wti,cpi,unemployment"
+          storage.location.template: !Sub "s3://${Data}/store/observations/series=${!series}/"
+        PartitionKeys: [{Name: series, Type: string}]
+        StorageDescriptor:
+          Location: !Sub "s3://${Data}/store/observations/"
+          InputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetOutputFormat
+          SerdeInfo: {SerializationLibrary: org.apache.hadoop.hive.ql.io.parquet.serde.ParquetHiveSerDe}
+          Columns:
+            - {Name: obs_date, Type: timestamp}
+            - {Name: value, Type: double}
+            - {Name: first_seen, Type: timestamp}
+
+Outputs:
+  Bucket: {Value: !Ref Data}
+  Function: {Value: !Ref Collector}

@@ -1,0 +1,2 @@
+# The code folder is uploaded by `aws cloudformation package`, as aws/README.md says.
+ignore_checks: [W3002]

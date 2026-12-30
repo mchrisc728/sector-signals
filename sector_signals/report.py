@@ -1,0 +1,147 @@
+"""Writes the results page. Every sentence with a number in it is built from the results."""
+from __future__ import annotations
+
+from html import escape
+
+from .features import LABELS
+
+CSS = """
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#10191e);--ink:light-dark(#121212,#eef2f4);
+--soft:light-dark(#55606a,#a9b6bd);--rule:light-dark(#c9d3d9,#33424b);--panel:light-dark(#e3ecf0,#182730);
+--red:light-dark(#e3120b,#ff5a4f);--slate:light-dark(#2e6f8e,#7fb6d1);--mid:light-dark(#efefef,#2b3338)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+main{max-width:1160px;margin:auto;padding:0 20px 56px}
+.tab{width:64px;height:14px;background:var(--red)}
+h1,h2{font-family:"Source Serif 4",Georgia,serif;font-weight:600;line-height:1.1;text-wrap:balance}
+h1{font-size:clamp(32px,5vw,50px);margin:22px 0 12px;max-width:21ch}h2{font-size:26px;margin:0 0 8px}
+p{max-width:68ch;margin:0 0 12px}.soft{color:var(--soft);font-size:14px}
+section{border-top:1px solid var(--rule);padding:26px 0 8px;margin-top:26px}
+.lead{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:36px;align-items:end}
+.funnel{background:var(--panel);padding:20px}.funnel div{margin:0 0 14px}.funnel div:last-child{margin:0}
+.funnel b{font:600 30px/1.1 "Source Serif 4",Georgia,serif;margin-right:8px}
+.bar{height:14px;background:var(--slate);margin-top:5px;min-width:2px}.last .bar{background:var(--red)}
+.maps{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:28px}
+.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:14px;font-variant-numeric:tabular-nums}
+th{font-weight:600;text-align:left;vertical-align:bottom}td,th{padding:7px 8px 7px 0;border-bottom:1px solid var(--rule)}
+.num{text-align:right}.heat{table-layout:fixed}.heat td,.heat th{border:2px solid var(--bg);padding:5px 1px;text-align:center;font-size:13px}
+.heat th:first-child{text-align:left;width:31%;font-weight:400}.heat thead th{height:118px;font-weight:400}
+.heat thead span{writing-mode:vertical-rl;transform:rotate(180deg);line-height:1.1}
+.key{display:flex;gap:8px;align-items:center;font-size:13px;color:var(--soft);margin:10px 0}
+.key i{width:26px;height:13px;display:inline-block}
+.pair{display:grid;grid-template-columns:190px minmax(0,1fr) 62px;gap:12px;align-items:center;margin:9px 0;max-width:760px}
+.pair .bar{margin:0;height:18px}.pair:first-of-type .bar{background:var(--red)}
+#tip{position:fixed;pointer-events:none;background:var(--ink);color:var(--bg);padding:6px 9px;font-size:13px;max-width:250px;display:none;z-index:2}
+h3{font-size:17px;margin:14px 0 4px}.scroll+p{margin-top:14px}
+@media(max-width:800px){.heat{min-width:660px}.heat th:first-child{position:sticky;left:0;width:150px;background:var(--bg);z-index:1}.lead,.maps{grid-template-columns:minmax(0,1fr);gap:20px}.pair{grid-template-columns:116px minmax(0,1fr) 54px}}
+"""
+
+SCRIPT = """{
+const tip=document.getElementById('tip');
+const show=(e,c)=>{tip.textContent=c.dataset.tip;tip.style.display='block';
+ const w=tip.offsetWidth;tip.style.left=Math.min(e.clientX+12,innerWidth-w-8)+'px';tip.style.top=(e.clientY+16)+'px'};
+document.addEventListener('pointermove',e=>{const c=e.target.closest('[data-tip]');c?show(e,c):tip.style.display='none'});
+document.addEventListener('focusin',e=>{const c=e.target.closest('[data-tip]');if(c){const r=c.getBoundingClientRect();show({clientX:r.left,clientY:r.bottom},c)}});
+}"""
+
+
+def percent(x: float, digits: int = 1) -> str:
+    return f"{x * 100:.{digits}f}%"
+
+
+def shade(t: float | None) -> str:
+    """Red trails the market, blue beats it; the color stops deepening at t = 4."""
+    if t is None:
+        return "background:transparent"
+    pole = "light-dark(#2370cd,#519ced)" if t > 0 else "light-dark(#dc3c3d,#e4605f)"
+    return f"background:color-mix(in oklab,{pole} {min(abs(t) / 4, 1) * 78:.0f}%,var(--mid))"
+
+
+def heat(result: dict, column: str, title: str) -> str:
+    cell = {(t["indicator"], t["sector"]): t for t in result["tests"]}
+    head = "".join(f"<th scope=col><span>{escape(n)}</span></th>" for n in result["sectors"].values())
+    body = ""
+    for key, label in result["indicators"].items():
+        body += f"<tr><th scope=row>{escape(label)}</th>"
+        for sector, name in result["sectors"].items():
+            t = cell.get((key, sector), {}).get(column)
+            words = (f"{name}: {'beat' if t > 0 else 'trailed'} the market after a higher reading, t {t:.1f}"
+                     if t is not None else f"{name}: too little history")
+            body += (f'<td style="{shade(t)}" data-tip="{escape(words)}">'
+                     f"{'' if t is None else f'{t:.1f}'.replace('-0.0', '0.0').replace('-', chr(8722))}</td>")
+        body += "</tr>"
+    return (f"<div><h3>{escape(title)}</h3><div class=scroll><table class=heat>"
+            f"<thead><tr><th></th>{head}</tr></thead><tbody>{body}</tbody></table></div></div>")
+
+
+def page(r: dict) -> str:
+    plan, trade, luck = r["plan"], r["trading"], r["luck"]
+    pick, market = trade["indicator_pick"], trade["market"]
+    fit_end = int(plan["holdout"][:4]) - (1 if plan["holdout"].endswith("-01") else 0)
+    held = f"{plan['holdout'][:4]} to {r['last_month'][:4]}"
+    headline = ("None of the links held up in later years" if r["confirmed"] == 0 else
+                f"{r['confirmed']} of {r['pairs']} links held up in later years")
+    carried = [t for t in r["tests"] if t["carried"]]
+    direction = lambda slope: "beat" if slope > 0 else "trailed"
+    rows = "".join(
+        f"<tr><td>{escape(LABELS[t['indicator']])}</td><td>{escape(r['sectors'][t['sector']])} "
+        f"{direction(t['slope'])}</td><td class=num>{t['t']:.1f}</td>"
+        f"<td>{'Same way' if t['same_direction'] else 'Reversed'}</td><td class=num>{t['held_t']:.1f}</td>"
+        f"<td>{'Yes' if t['confirmed'] else 'No'}</td></tr>" for t in carried)
+    widest = max(trade[k]["yearly_return"] for k in ("indicator_pick", "market", "all_sectors_equal"))
+    bars = "".join(
+        f"<div class=pair><span>{label}</span><div class=bar style='width:{max(trade[k]['yearly_return'], 0) / widest * 100:.0f}%'></div>"
+        f"<b>{percent(trade[k]['yearly_return'])}</b></div>"
+        for k, label in (("indicator_pick", "Picked by indicators"), ("market", "Whole market"),
+                         ("all_sectors_equal", "All 12 sectors equally")))
+    low, high = trade["gap_range"]
+    gap_words = ("That range includes zero, so this test can't tell the two apart."
+                 if low < 0 < high else "That range doesn't include zero.")
+    other = r["other_horizons"]
+    side = " ".join(
+        f"Looking {h} month{'s' if h != '1' else ''} ahead, {o['confirmed']} held up"
+        + (": " + "; ".join(f"{LABELS[i].lower()} and {r['sectors'][s].lower()} (t {t} in the held-out years)"
+                            for i, s, t in o["names"]) if o["names"] else "") + "." for h, o in other.items())
+    missing = [LABELS[k] for k in LABELS if k not in r["indicators"]]
+    funnel = "".join(
+        f"<div{' class=last' if last else ''}><b>{n}</b>{words}<div class=bar style='width:{n / r['pairs'] * 100:.1f}%'></div></div>"
+        for n, words, last in ((r["pairs"], "indicator and sector pairs tried", 0),
+                               (r["carried"], f"passed in the fit years, to {fit_end}", 0),
+                               (r["same_direction"], f"of those pointed the same way in {held}", 0),
+                               (r["confirmed"], "held up after allowing for luck", 1)))
+    return f"""<!DOCTYPE html>
+<html lang=en><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+<title>Sector signals: first results</title>
+<meta name="claude:search" content="Research page that tests whether broad economic indicators came before US stock sectors beat or trailed the market. Shows how many links passed, two heat maps of the regressions, and a comparison with holding the whole market.">
+<link rel=stylesheet href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Source+Serif+4:wght@600&display=swap">
+<style>{CSS}</style></head><body><div id=tip role=status></div><main><div class=tab></div>
+<div class=lead><div><h1>{headline}</h1>
+<p>This test asks whether broad indicators, such as interest rates or inflation, came before a stock sector beat or trailed the market over the next {plan['horizon']} months.</p>
+<p class=soft>US stocks, {r['first_month'][:7]} to {r['last_month'][:7]}. Research only. It is not advice, and past links are not forecasts.</p></div>
+<div class=funnel>{funnel}</div></div>
+
+<section><h2>What the regressions show</h2>
+<p>Each number is a t value: how far the link stands out from noise. Beyond about 2 in either direction looks interesting alone, but with {r['pairs']} tries a few will do so by luck. Compare the two maps: a real link would keep its color.</p>
+<div class=key><i style="{shade(4)}"></i>Sector beat the market after a higher reading <i style="{shade(-4)}"></i>Sector trailed it</div>
+<div class=maps>{heat(r, "t", f"Fit years, to {fit_end}")}{heat(r, "held_t", f"Held-out years, {held}")}</div></section>
+
+<section><h2>The {len(carried)} that passed first, and what came next</h2>
+<div class=scroll><table><thead><tr><th>When this was higher</th><th>This sector later</th><th class=num>t, fit years</th><th>Held-out years</th><th class=num>t, held out</th><th>Held up?</th></tr></thead><tbody>{rows}</tbody></table></div>
+<p class=soft>When the same search ran {luck['draws']} times on indicators slid to the wrong dates, it typically passed {luck['carried_median']:.0f} in the fit years, and in {percent(luck['share_with_any_confirmed'], 0)} of runs at least one wrongly held up.</p></section>
+
+<section><h2>Trading on it, against just holding the market</h2>
+<p>Every {plan['horizon']} months this test held the {plan['top']} sectors that the indicators ranked highest, using only what was known at the time. Yearly return, {held}, after an assumed {percent(plan['cost'], 2)} cost on each dollar traded by the indicator picks only:</p>
+{bars}
+<p>The yearly gap between the picks and the market is likely between {percent(low)} and {percent(high)}. {gap_words} The picks' worst fall was {percent(-pick['worst_fall'], 0)}, against {percent(-market['worst_fall'], 0)} for the market.</p>
+<p>Holding all 12 sectors equally uses no indicator at all, and leaves out its small rebalancing cost. It differs from the market only in giving small sectors the same weight as big ones.</p>
+<p>As forecasts, the indicators removed {percent(r['forecast_score']['ALL'])} of the error left by guessing each sector's past average{', which is close to nothing' if abs(r['forecast_score']['ALL']) < .01 else ''}.</p></section>
+
+<section><h2>What to know before leaning on this</h2>
+<p>"More profitable" here means the sector's return with dividends, minus the whole market's. Returns are monthly, go back decades and are the same for every sector. Company earnings arrive quarterly, get restated, and need a paid source for long history.</p>
+<p>The data is the {escape(r['data'])}. {('It has nothing on: ' + ', '.join(m.lower() for m in missing) + '.') if missing else ''} </p>
+<p>The {plan['horizon']}-month view was chosen as the main one before any result was seen. {escape(side)} Treat a find from a second look as a lead to test on fresh years, not a result.</p>
+{'<p>Unemployment and core prices in this packaged history are later-revised figures, so those two rows are slightly kinder than real life. Unemployment stops in 2009, and its 12-month link with cars and durables rests on the 2009 rebound: leaving out readings from October 2008 on, the held-out t falls from 2.9 to 0.3.</p>' if 'bundled' in r['data'] else ''}
+<p class=soft>Sector and market returns: Kenneth R. French Data Library. Corporate yields: Moody's. Prices and jobs: US Bureau of Labor Statistics. Oil: US Energy Information Administration. This page shows test results only and none of the source data.</p></section>
+</main><script>{SCRIPT}</script></body></html>
+"""

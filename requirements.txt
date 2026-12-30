@@ -1,0 +1,9 @@
+numpy>=2.0
+pandas>=2.2
+pyarrow>=17
+# Only for the packaged history (`analyze` without --store):
+arch>=7
+linearmodels>=6
+statsmodels>=0.14
+# Only for --store s3://...:
+boto3>=1.34

@@ -1,0 +1,4 @@
+-r requirements.txt
+cfn-lint>=1
+moto[s3]>=5
+pytest>=8

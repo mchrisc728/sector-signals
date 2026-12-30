@@ -1,0 +1,54 @@
+"""python -m sector_signals collect | analyze"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+from . import analysis, features, report
+from .collect import collect
+from .store import Store
+
+# The packaged history was scored on 2000 to March 2017, so those years are no longer unseen.
+# Collected data is therefore scored only on the months after that.
+FRESH_HOLDOUT = "2017-04"
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(prog="sector_signals", description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    c = commands.add_parser("collect", help="fetch every source and add what is new")
+    c.add_argument("--store", default="data", help="a folder, or s3://bucket/prefix")
+    a = commands.add_parser("analyze", help="run the tests and write the results page")
+    a.add_argument("--store", help="use collected data; without this, use the history inside the packages")
+    a.add_argument("--as-of", help="use only values first seen by this date")
+    a.add_argument("--out", default="results")
+    a.add_argument("--draws", type=int, default=200, help="repeats in the luck check")
+    args = parser.parse_args(argv)
+
+    if args.command == "collect":
+        summary = collect(Store(args.store))
+        for name, count in summary["series"].items():
+            print(f"{name:18} {count['new']:6} new {count['revised']:5} revised")
+        for name, error in summary["failed"].items():
+            print(f"FAILED {name}: {error}", file=sys.stderr)
+        return 1 if summary["failed"] else 0
+
+    if args.store:
+        data = features.from_store(Store(args.store), args.as_of)
+        plan = analysis.Plan(holdout=FRESH_HOLDOUT)
+    else:
+        data, plan = features.from_packages(), analysis.Plan()
+    result = analysis.run(data, plan, args.draws)
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "results.json").write_text(json.dumps(result, indent=1, default=float))
+    (out / "index.html").write_text(report.page(result))
+    print(f"{result['pairs']} pairs tried, {result['carried']} passed in the fit years, "
+          f"{result['confirmed']} held up afterwards. See {out / 'index.html'}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

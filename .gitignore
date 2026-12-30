@@ -1,0 +1,8 @@
+data/
+build/
+aws/packaged.yaml
+__pycache__/
+.pytest_cache/
+*.parquet
+*.zip
+.env
