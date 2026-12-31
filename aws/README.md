@@ -20,7 +20,7 @@ About **2 to 7 cents a month**, or up to 17 cents with the optional failure e-ma
 | [Alarm](https://aws.amazon.com/cloudwatch/pricing/) | One, if not covered by the 10 free ones | $0.10 |
 | [Athena](https://aws.amazon.com/athena/pricing/), only if you turn it on | 100 small queries, $5 a TB, 10 MB minimum each | under $0.01 |
 
-The assumptions are guesses until it has run once. Set an AWS budget alert anyway.
+The first complete run, on December 30, 2026, took 7.5 minutes and used 271 MB of memory. The other assumptions are estimates.
 
 ## Set it up
 

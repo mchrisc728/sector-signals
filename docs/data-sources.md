@@ -1,37 +1,35 @@
 # Data sources: free against paid
 
-Checked on December 30, 2026. Prices and terms change, so check the linked page before you rely on one.
+Checked on December 30 and 31, 2026. Prices and terms change, so check the linked page before you rely on one.
 
 ## In the loader now (all free, no key)
 
 | Series | Publisher | Starts | Old values change? | May it be stored? | May it be republished? |
 |---|---|---|---|---|---|
-| 12 sector returns, whole market, 1-month bill | [Ken French Data Library](https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/data_library.html) | 1926 | Yes, rebuilt monthly | Nothing against a private copy. It is offered "for our academic colleagues" | **No**, "in any form, including in software" |
+| 12 sector returns, whole market, 1-month bill | [Ken French Data Library](https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/data_library.html) | 1926 | Yes, rebuilt monthly | Nothing against a private copy. It is offered "for our academic colleagues", and others may use it as academics would | **No**, not "in any form, including in software that is distributed". Summary statistics, charts and figures are allowed |
 | 1-year and 10-year Treasury yields | [Federal Reserve H.15](https://www.federalreserve.gov/releases/h15/) | 1962 | Rarely | Yes, [public domain](https://www.federalreserve.gov/disclaimer.htm) | Yes, cite the Board |
 | Corporate credit spread (GZ) | [Federal Reserve staff](https://www.federalreserve.gov/econres/notes/feds-notes/updating-the-recession-risk-and-the-excess-bond-premium-20161006.html) | 1973 | **Yes, the whole history may** | Yes | Yes, cite the note |
 | Dollar index | [Federal Reserve H.10](https://www.federalreserve.gov/releases/h10/summary/jrxwtfb_nm.htm) | 1973, on a new basis from 2006 | Yes, when trade weights update | Yes | Yes |
 | Oil price (WTI) | [EIA](https://www.eia.gov/dnav/pet/hist/LeafHandler.ashx?n=pet&s=rwtc&f=m) | 1986 | Rarely | Yes, [public domain](https://www.eia.gov/about/copyrights_reuse.php) | Yes, with a dated credit |
 | Consumer prices, not seasonally adjusted | [BLS](https://www.bls.gov/developers/api_faqs.htm) | 1948 as loaded | No, by design | Yes, [public domain](https://www.bls.gov/opub/copyright-information.htm) | Yes, cite BLS |
 | Unemployment rate, not seasonally adjusted | BLS | 1948 | Rarely | Yes | Yes |
-
-**Coming change:** the Fed says it will retire the ready-made download that the yields come from on March 31, 2027, and
-the whole [Data Download Program](https://www.federalreserve.gov/releases/h15) on July 1, 2027. The loader will need a new
-source for yields before then, most likely the Treasury's own yearly files.
-
 | Daily returns for the 12 sectors, 49 finer industries and the market, from 2015 | Ken French Data Library | 1926 | Yes | As above | **No** |
 | Layoffs and payrolls: all, information, finance, business services, computer services | BLS | 2000 as loaded | Yes, yearly | Yes | Yes |
 | New business applications | [Census](https://www.census.gov/data/tables/time-series/econ/bfs/business-formation-statistics.html) | 2004 | Yes | Yes, a federal agency | Yes |
 | Pay as a share of sales, 2022, by industry | [Census](https://www.census.gov/data/datasets/2022/econ/susb/2022-susb.html) | 2022 only | No | Yes | Yes |
 | Daily views of AI pages on Wikipedia | [Wikimedia](https://doc.wikimedia.org/generated-data-platform/aqs/analytics-api/documentation/access-policy.html) | 2015, 2022 as loaded | No | Yes, [CC0](https://doc.wikimedia.org/generated-data-platform/aqs/analytics-api/documentation/access-policy.html) | Yes |
-| Daily share of US news stories about AI | [GDELT Project](https://blog.gdeltproject.org/gdelt-doc-2-0-api-debuts/) | 2017, 2022 as loaded | Rarely | Yes, any use with credit, as [others quote its terms](https://hyperresearch.ai/guides/gdelt-api) | Yes, cite the GDELT Project and link to it |
+| Daily share of US news stories about AI | [GDELT Project](https://blog.gdeltproject.org/gdelt-doc-2-0-api-debuts/) | 2017, 2022 as loaded | Rarely | Yes, ["unlimited and unrestricted use"](https://gdeltproject.org/about) | Yes, cite the GDELT Project and link to it |
+
+**Coming change:** the Fed says it will retire the ready-made download that the yields come from on March 31, 2027, and
+the whole [Data Download Program](https://www.federalreserve.gov/releases/h15) on July 1, 2027. The loader will need a new
+source for yields before then, most likely the Treasury's own yearly files.
 
 **Three weak spots, seen in the first live run.**
 
 - **Wikipedia** [allows](https://enterprise.wikimedia.com/wikimedia-api-rate-limits/) 10 requests a minute from a reader that names no
   contact, shared with everyone on the same cloud address, and 200 from one that does. The loader needs 19, so it now goes slowly.
 - **EIA** answered 403. Since about December 18, 2026 its data service [refuses](https://github.com/koala73/worldmonitor/issues/12706) a bare
-  program name but accepts the same name with a web address. That report is about its other address, so for the oil page this is likely
-  and not proven.
+  program name but accepts the same name with a web address. Oil came in once a contact was given.
 - **GDELT** is often too busy (HTTP 429). The loader asks slowly for up to seven minutes and reports what is still missing.
 
 The AWS setup has an optional **Contact** box, sent to the first two only.
@@ -68,10 +66,10 @@ it sees, so this will show for itself.
 | [Norgate Platinum](https://norgatedata.com/stockmarketpackages.php) | $630 a year | Prices since 1990 with delisted stocks and past index members | You test single stocks |
 | CRSP and Compustat | By quote; free inside many universities | The research standard, and the source behind the French data | A university login is available |
 
-**Suggested order:** pay for nothing yet. The free set covers every indicator asked for. If the fresh years show
+**Suggested order:** pay for nothing yet. The free set covers every indicator tested here. If the fresh years show
 something, Sharadar is the first one that answers a new question.
 
-## Sites the first live download needs
+## Sites the collector reads
 
 `mba.tuck.dartmouth.edu` (sector returns, the one that matters most), `www.federalreserve.gov`, `www.eia.gov`,
-`api.bls.gov`, `www.census.gov` and `www2.census.gov`.
+`api.bls.gov`, `www.census.gov`, `www2.census.gov`, `wikimedia.org` and `api.gdeltproject.org`.

@@ -130,7 +130,7 @@ def ai_section(power: dict) -> str:
     return f"""<section><h2>AI news, and whether lower payroll lifts returns</h2>
 <p>The idea: companies with big staffs use AI to cut pay and earn more, so sectors that spend most on people should gain from AI news. Published evidence is split. It helped at first, but in 2026 markets treated several data sellers and brokers as businesses AI could replace.</p>
 <div class=scroll><table class=wide><thead><tr><th>About</th><th>For the idea?</th><th>What was found</th></tr></thead><tbody>{rows}</tbody></table></div>
-<p>The three February 2026 rows were found by looking for falls, so they show that it happened and not that it is typical. Bloomberg is private and Vanguard is owned by its funds, so neither has a share price to test. Listed data sellers, brokers and fund managers stand in for them.</p>
+<p>The three February 2026 rows were found by looking for falls, so they show that it happened and not that it is typical. Some of the biggest data and fund companies are privately owned or owned by their funds, so they have no share price to test. The listed ones stand in for them.</p>
 <h3>The test that is waiting for data</h3>
 <p>None of this has run on real returns yet. The rules below were set before any were looked at.</p>
 <div class=scroll><table class=plan><thead><tr><th>Part</th><th>What it does</th><th>Why</th></tr></thead><tbody>

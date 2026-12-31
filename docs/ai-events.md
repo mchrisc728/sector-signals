@@ -48,7 +48,7 @@ top model between two listed generations (Claude 3.7, o3, GPT-5.5, Kimi K3).
 `ai_events.csv`, fixed first and unchanged.
 
 - **`model` (20 dates).** The first public release of each new main model generation from OpenAI, Anthropic, Google and
-  DeepSeek, taken from [one published timeline](https://aiwiki.ai/wiki/ai_model_release_timeline). Point releases and variants are
+  DeepSeek, taken from [AI Wiki's timeline](https://aiwiki.ai/wiki/ai_model_release_timeline) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). Point releases and variants are
   left out. The timeline has no numbered rule of its own, so deciding what counts as a new generation (GPT-4o, o1, Claude 3.5
   and Gemini 2.5 are in) was a judgment made when the list was drawn up.
 - **`known_for_market` (2 dates).** These came up in a search about falling stocks, so they were chosen partly **because** of

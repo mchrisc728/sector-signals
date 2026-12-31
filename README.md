@@ -1,9 +1,26 @@
 # Sector signals
 
-Collects free market and economic history, keeps adding to it, and tests whether broad indicators (rates,
-inflation, jobs, credit, oil, the dollar) came before US stock sectors beat or trailed the market.
+Do broad indicators, such as interest rates, inflation, jobs or oil, come before a US stock sector beats or trails the
+market? This project collects free official data, keeps every version of it, and tests that question in a way that is hard to fool.
+
+**So far the answer is no.** Picking sectors by these indicators did not beat simply holding the market.
+
+| Test | Links tried | Held up in later years | Picks, a year | Whole market, a year |
+|---|---|---|---|---|
+| 1950 to March 2017, scored from 2000 | 84 | 0 | 5.2% | 5.3% |
+| 2008 to March 2017, short windows, scored from 2011 | 96 | 0 | 7.4% | 12.6% |
+| How sectors move after big AI news | not run yet | | | |
+
+- **These results end in March 2017**, because the history they use stops there. The collector has since brought in data to late 2026,
+  but no test has been run on it yet.
+- **The AI news test is written and waiting.** Its rules and dates were fixed before any daily return was looked at. It still needs
+  two news searches that the weekly collecting run will try again on January 4, 2027.
 
 Research only. It gives no advice, connects to no brokerage and places no trades.
+
+**How it works:** Python collectors for 16 sources, an append-only store that records when each value was first seen (a folder or
+Amazon S3), regressions with corrections for overlap and for many tries, held-out years, luck checks on shuffled dates, and one
+CloudFormation file that runs the collector weekly on AWS for a few cents a month.
 
 ## First result
 
@@ -32,7 +49,7 @@ The 36-month window is a middle choice: 24 months leaves very few points for eac
 score. One month ahead keeps outcomes from overlapping. That setting was fixed before the run; the other five are in
 `results/recent.json`.
 
-## AI news and payroll: written, waiting for data
+## AI news and payroll: written, not run yet
 
 Two questions: how did industries move when AI got the most attention, and did industries that spend more on pay gain?
 
@@ -44,7 +61,7 @@ Two questions: how did industries move when AI got the most attention, and did i
 Stories about stock moves are set apart, because a fall makes news too. The rules (`docs/ai-events.md`) and the code were fixed
 before any daily return was seen. What others have already published is on the results page, with links.
 
-Open `results/index.html` for the full page. The numbers are in `results/results.json` and `results/recent.json`.
+For the full page, download `results/index.html` and open it in a browser. The numbers are in `results/results.json` and `results/recent.json`.
 
 ## Run it
 
@@ -61,10 +78,11 @@ python -m sector_signals analyze --store data    # the same test on what you col
 
 ## What has and hasn't been checked
 
-- The first result uses packaged data that **stops in March 2017** and has no dollar index.
-- The **first live run** was on December 30, 2026. Ten sources came in complete. Two came in partly: pay shares lacked publishing
-  and software (wrong industry codes here, since fixed), and the news archive answered one question of four. Oil was refused and
-  Wikipedia said too many requests. The changes for all four are tested on made-up answers, not yet on the live sites.
+- The results above use history packaged with three Python libraries. It **stops in March 2017**.
+- **Live data:** all 16 sources came in on December 30, 2026, on the second run. The first run showed two sites that slow or refuse
+  unnamed readers and two wrong industry codes, all fixed since. Two of the four news questions (stock words and job-loss words)
+  are still unanswered, because the archive was busy.
+- None of the collected data has been analyzed yet, so nothing here says how these links did after March 2017.
 - October 2025 consumer prices and unemployment are missing for good: the US government shutdown stopped their collection.
 - The AWS setup is one file, `dist/sector-signals.yaml`. See `aws/README.md`: about 2 to 7 cents a month, up to 17 with a failure e-mail.
 
@@ -87,12 +105,21 @@ this project has never seen. Changing the plan after seeing that score would use
 Known weak spots: the packaged unemployment and core price figures are later-revised ones, the credit spread that
 the collector uses is re-estimated by the Fed each month, and sectors are industry groups, not ETFs you could buy.
 
-## Data rules
+## Data rules and credits
 
-The sector returns may not be redistributed, so none are in this repository and none may be added. The one data file
-here, `sector_signals/official_2006_2017.csv`, holds public domain figures from the Federal Reserve (dollar index)
-and the Bureau of Labor Statistics (unemployment). The
-results page shows test statistics only. `data/` is ignored by git.
+This repository holds code, test results and one small public domain file. The collected data isn't here.
+
+- **Sector, industry and market returns:** [Kenneth R. French Data Library](https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/data_library.html).
+  It allows summary statistics, charts and figures, and doesn't allow passing on the data in any form. So none is here and none may be
+  added. Download your own copy with the collector.
+- **News counts:** [The GDELT Project](https://www.gdeltproject.org/), which asks for this credit and link.
+- **Page views:** Wikimedia, CC0. **AI launch dates:** from [AI Wiki's timeline](https://aiwiki.ai/wiki/ai_model_release_timeline),
+  [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), shortened and regrouped here.
+- **Rates, credit spread and dollar:** Federal Reserve. **Prices, jobs and layoffs:** Bureau of Labor Statistics. **Oil:** Energy Information
+  Administration. **New businesses and pay:** Census Bureau.
+- `sector_signals/official_2006_2017.csv` holds the Fed's dollar index and the BLS unemployment rate, both public domain.
+
+`data/`, zip files and Parquet files are ignored by git. Terms were last checked on December 31, 2026; see `docs/data-sources.md`.
 
 ## Layout
 
@@ -102,5 +129,6 @@ results page shows test statistics only. `data/` is ignored by git.
 | `sector_signals/store.py` | append-only store, on a folder or S3 |
 | `sector_signals/features.py` | turns series into indicators with publication delays |
 | `sector_signals/analysis.py` | regressions, corrections, forecasts, trading test |
-| `sector_signals/ai_news.py` | the AI launch and payroll study |
+| `sector_signals/ai_attention.py` | finds and labels jumps in AI attention |
+| `sector_signals/ai_news.py` | the AI and payroll study |
 | `aws/`, `dist/` | the AWS setup, and the one file built from it |
