@@ -44,6 +44,7 @@ summary{cursor:pointer;padding:10px 0;font-weight:600}.dates{columns:3 230px;pad
 #tip{position:fixed;pointer-events:none;background:var(--ink);color:var(--bg);padding:6px 9px;font-size:13px;max-width:250px;display:none;z-index:2}
 table.plan{width:100%;min-width:560px}.plan td{white-space:normal;vertical-align:top}.plan td:first-child{width:22%;font-weight:600}
 .plan td:nth-child(2){width:42%}
+.notice{background:var(--panel);border-left:4px solid var(--red);padding:12px 16px;margin:18px 0 22px;max-width:none}
 h3{font-size:17px;margin:14px 0 4px}.scroll+p{margin-top:14px}
 @media(max-width:800px){.heat{min-width:660px}.heat th:first-child{position:sticky;left:0;width:150px;background:var(--bg);z-index:1}.lead,.maps{grid-template-columns:minmax(0,1fr);gap:20px}.pair{grid-template-columns:116px minmax(0,1fr) 54px}}
 """
@@ -192,9 +193,10 @@ def page(r: dict, recent: dict | None = None, power: dict | None = None,
 <meta name="claude:search" content="Research page that tests whether broad economic indicators came before US stock sectors beat or trailed the market. Also sets out published evidence on AI, payroll costs and markets. Shows how many links passed, two heat maps of the regressions, and a comparison with holding the whole market.">
 <link rel=stylesheet href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Source+Serif+4:wght@600&display=swap">
 <style>{CSS}</style></head><body><div id=tip role=status></div><main><div class=tab></div>
+<p class=notice><strong>This project is theoretical. Do not use it as advice.</strong> The links it looked for did not hold up: of {r['pairs']} pairs of an indicator and a sector, {r['carried']} passed at first and {r['confirmed'] or 'none'} held up in later years. The market data behind that is real and ends in {month_name(r['last_month'])}. Nothing here says what to buy, sell or hold.</p>
 <div class=lead><div><h1>{headline}</h1>
 <p>This test asks whether broad indicators, such as interest rates or inflation, came before a stock sector beat or trailed the market over the {'months that followed' if recent else 'next ' + str(plan['horizon']) + ' months'}.</p>
-<p class=soft>US stocks, {month_name(r['first_month'])} to {month_name(r['last_month'])}. Research only. It is not advice, and past links are not forecasts.</p></div>
+<p class=soft>US stocks, {month_name(r['first_month'])} to {month_name(r['last_month'])}. </p></div>
 <div class=funnel>{long_label}{funnel}</div></div>
 
 {recent_section(recent, power) if recent else ""}

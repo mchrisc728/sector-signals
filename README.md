@@ -1,5 +1,9 @@
 # Sector signals
 
+> **This project is theoretical. Do not use it as advice.** The links it looked for did not hold up: of 84 pairs of an indicator and
+> a sector, 6 passed at first and none held up in later years. The market data behind that is real and ends in March 2017. Nothing here says
+> what to buy, sell or hold.
+
 Do broad indicators, such as interest rates, inflation, jobs or oil, come before a US stock sector beats or trails the
 market? This project collects free official data, keeps every version of it, and tests that question in a way that is hard to fool.
 
@@ -16,7 +20,7 @@ market? This project collects free official data, keeps every version of it, and
 - **The AI news test is written and waiting.** Its rules and dates were fixed before any daily return was looked at. It still needs
   two news searches that the weekly collecting run will try again on January 4, 2027.
 
-Research only. It gives no advice, connects to no brokerage and places no trades.
+It connects to no brokerage and places no trades.
 
 Built with [Claude](https://claude.com/claude-code), Anthropic's AI assistant.
 
