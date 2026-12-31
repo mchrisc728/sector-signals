@@ -4,6 +4,8 @@ import io
 import json
 import re
 import sys
+import urllib.error
+import urllib.parse
 import zipfile
 from pathlib import Path
 
@@ -92,8 +94,29 @@ FILES = {src.FRENCH + "12_Industry_Portfolios_CSV.zip": french_zip(SECTOR_ROWS),
          src.DOLLAR_NEW: NEW_DOLLAR, src.OIL: OIL_PAGE}
 
 
+def attention_reply(url):
+    """The two answers' layouts as their documentation and other open-source readers show them, with made-up counts."""
+    if url.startswith(src.WIKI):
+        page = url[len(src.WIKI):].split("/")[0]
+        if page == "Bard_%28chatbot%29":                          # a name with no views under it
+            raise urllib.error.HTTPError(url, 404, "Not Found", None, None)
+        return json.dumps({"items": [{"project": "en.wikipedia", "article": page, "granularity": "daily", "access": "all-access",
+                                      "agent": "user", "timestamp": f"{d}00", "views": 10} for d in ("20221130", "20221201")]}).encode()
+    themed = "layoffs" in url or "nasdaq" in url or "unveils" in url
+    return json.dumps({"query_details": {}, "timeline": [{"series": "Article Count", "data": [
+        {"date": f"{d}T000000Z", "value": 5 if themed else 50, "norm": 9000} for d in ("20221130", "20221201")]}]}).encode()
+
+
 def web(url, body=None):
+    if url.startswith((src.WIKI, src.GDELT)):
+        return attention_reply(url)
     return bls_reply(body) if url == src.BLS else FILES[url]
+
+
+@pytest.fixture(autouse=True)
+def no_waiting(monkeypatch):
+    """The news archive is asked slowly on purpose. Tests skip the waits."""
+    monkeypatch.setattr(src, "NEWS_PAUSE", 0)
 
 
 def test_every_source_is_read(tmp_path):
@@ -116,6 +139,9 @@ def test_every_source_is_read(tmp_path):
     assert len(store.as_of("new_business_likely_to_hire")) == 1    # S means withheld
     assert store.as_of("payroll_share_Fin").tolist() == [0.2] == store.as_of("payroll_share_Autos").tolist()
     assert store.as_of("layoffs_finance").index[0] == pd.Timestamp("2001-01-31")
+    assert store.as_of("ai_reads_topic").tolist() == [30, 30] and store.as_of("ai_reads_products").tolist() == [80, 80]
+    assert store.as_of("ai_news_stories")["2022-11-30"] == 50 and store.as_of("ai_news_fear")["2022-11-30"] == 5
+    assert store.as_of("news_all").tolist() == [9000, 9000]
     assert (store.as_of("cpi").index.month == 1).all()             # M13 averages and "-" are skipped
 
 
@@ -188,6 +214,41 @@ def test_the_same_code_works_on_s3():
         assert "store/observations/series=yield_10y/data.parquet" in keys
 
 
+def test_a_busy_news_archive_is_asked_again_and_a_partial_answer_is_kept():
+    now, waits, asked = [0.0], [], []
+
+    def wait(seconds):
+        waits.append(seconds)
+        now[0] += 10
+
+    def busy(url):
+        asked.append(url)
+        if len(asked) == 1:
+            raise urllib.error.HTTPError(url, 429, "Too Many Requests", None, None)
+        if "nasdaq" in url:
+            return b"Please limit requests to one every 5 seconds."
+        return attention_reply(url)
+    out = src.fetch_news(busy, wait, lambda: now[0])
+    assert list(out) == ["ai_news_stories", "news_all", "ai_news_fear"]     # stuck on the third until time ran out
+    assert now[0] >= src.NEWS_LIMIT
+    now[0] = 0
+    with pytest.raises(ValueError, match="no answer after .* Please limit requests"):
+        src.fetch_news(lambda url: b"Please limit requests to one every 5 seconds.", wait, lambda: now[0])
+
+
+def test_the_contact_goes_to_wikipedia_alone(monkeypatch):
+    sent = {}
+
+    def urlopen(request, timeout):
+        sent[request.full_url] = request.get_header("User-agent")
+        return io.BytesIO(b"")
+    monkeypatch.setattr("urllib.request.urlopen", urlopen)
+    monkeypatch.setenv("WIKI_CONTACT", "someone@example.com")
+    src.download(src.WIKI + "ChatGPT")
+    src.download(src.OIL)
+    assert "someone@example.com" in sent[src.WIKI + "ChatGPT"] and "example" not in sent[src.OIL]
+
+
 ROOT = Path(__file__).parents[1]
 BUILT = ROOT / "dist/sector-signals.yaml"
 
@@ -218,6 +279,7 @@ def built_job(folder):
     spec = importlib.util.spec_from_file_location("index", folder / "index.py")
     module = sys.modules["index"] = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    module.NEWS_PAUSE = 0
     return module
 
 
@@ -248,14 +310,14 @@ def test_the_built_job_runs_from_first_start_to_data_file(monkeypatch, tmp_path)
         job = built_job(tmp_path)
         answer = job.handler({}, None)
         json.dumps(answer)
-        assert answer["result"] == "14 of 14 sources came in"
+        assert answer["result"] == "16 of 16 sources came in"
         assert answer["sources"]["french_sectors"].startswith("OK, through 2026-09 and 2026-10, 23 new values")
         raw = s3.get_object(Bucket="test-bucket", Key="store/export/sector-signals-data.zip")["Body"].read()
         assert len(Store(tmp_path / "home").load_export(raw)) == len(src.ALL_SERIES)
 
         broken.add(src.OIL)
         again = job.handler({"key1": "value1"}, None)           # the Test button's own sample event
-        assert again["result"] == "13 of 14 sources came in"
+        assert again["result"] == "15 of 16 sources came in"
         assert again["sources"]["eia_oil"] == "FAILED: TimeoutError: no answer"
         with pytest.raises(RuntimeError, match="eia_oil"):
             job.handler({"weekly": True}, None)

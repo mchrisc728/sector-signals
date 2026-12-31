@@ -18,7 +18,8 @@ FRESH_HOLDOUT = "2017-04"
 def write_page(out: Path) -> None:
     """One page from whatever results are saved: the long test, and the recent one if it was run."""
     saved = lambda name: json.loads((out / name).read_text()) if (out / name).exists() else None
-    (out / "index.html").write_text(report.page(saved("results.json"), saved("recent.json"), saved("power.json")))
+    (out / "index.html").write_text(report.page(saved("results.json"), saved("recent.json"), saved("power.json"),
+                                                    saved("long_window_power.json")))
 
 
 def main(argv=None) -> int:
@@ -59,7 +60,9 @@ def main(argv=None) -> int:
     if args.command == "ai":
         result = ai_news.run(Store(args.store))
         Path(args.out, "ai.json").write_text(json.dumps(result, indent=1, default=float))
-        print(json.dumps({k: result["main"][k] for k in ("launches", "payroll_link", "payroll_link_p")}, indent=1))
+        for s in result["spikes"].get("spikes", []):
+            print(s["date"], s["kind"], "" if s["counted"] else "(set apart)", s["nearby"])
+        print(result["spikes"].get("not_run") or f"See {Path(args.out, 'ai.json')}")
         return 0
 
     if args.command == "recent":

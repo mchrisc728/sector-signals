@@ -65,7 +65,7 @@ def test_a_payroll_gain_is_found_and_noise_is_not():
 
 def test_too_few_launches_is_an_error_and_not_a_result():
     returns, market = market_with()
-    with pytest.raises(ValueError, match="only 5 launches"):
+    with pytest.raises(ValueError, match="only 5 dates"):
         ai_news.study(returns, market, DATES[:5], SHARE)
 
 

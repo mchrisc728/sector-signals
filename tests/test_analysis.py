@@ -203,7 +203,7 @@ def test_the_page_shows_both_tests_and_the_saved_page_is_current():
     import json
     from pathlib import Path
     out = Path(__file__).parents[1] / "results"
-    saved = [json.loads((out / f"{name}.json").read_text()) for name in ("results", "recent", "power")]
+    saved = [json.loads((out / f"{name}.json").read_text()) for name in ("results", "recent", "power", "long_window_power")]
     html = report.page(*saved)
     assert "2008 forward, on short windows" in html and "The long test" in html and "waiting for data" in html
     assert html == (out / "index.html").read_text()

@@ -1,0 +1,21 @@
+{
+ "runs": 1000,
+ "found": {
+  "0%": {
+   "one quarterly report": 0.053,
+   "two quarterly reports": 0.046
+  },
+  "3%": {
+   "one quarterly report": 0.307,
+   "two quarterly reports": 0.225
+  },
+  "6%": {
+   "one quarterly report": 0.773,
+   "two quarterly reports": 0.622
+  },
+  "10%": {
+   "one quarterly report": 0.997,
+   "two quarterly reports": 0.969
+  }
+ }
+}

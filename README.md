@@ -34,9 +34,15 @@ score. One month ahead keeps outcomes from overlapping. That setting was fixed b
 
 ## AI news and payroll: written, waiting for data
 
-`sector_signals/ai_news.py` tests whether industries moved after 20 big AI launches, and whether industries that spend more on
-pay gained from them. The dates (`docs/ai-events.md`) and the code were both fixed before any return was seen. It needs daily
-returns after 2021, which the collector now fetches. What others have already published is on the results page, with links.
+Two questions: how did industries move when AI got the most attention, and did industries that spend more on pay gain?
+
+- **Main test:** days when AI was read about (Wikipedia views) and reported on (share of news stories) far more than usual.
+  A fixed rule finds them and labels each one: launch, scary story, market story or something else.
+- **Second check:** 20 big model launches, listed first and left as they were.
+- **Windows:** five trading days, the same from the day after, and about one and two quarterly reports.
+
+Stories about stock moves are set apart, because a fall makes news too. The rules (`docs/ai-events.md`) and the code were fixed
+before any daily return was seen. What others have already published is on the results page, with links.
 
 Open `results/index.html` for the full page. The numbers are in `results/results.json` and `results/recent.json`.
 
@@ -47,7 +53,7 @@ python -m pip install -r requirements.txt
 python -m sector_signals analyze                 # uses real history that ships inside three Python packages
 python -m sector_signals recent                  # the 2008-forward test on short windows
 python -m sector_signals collect --store data    # downloads the free sources; run it again to add what is new
-python -m sector_signals ai --store data         # AI launches and payroll, on what you collected
+python -m sector_signals ai --store data         # AI attention, launches and payroll, on what you collected
 python -m sector_signals analyze --store data    # the same test on what you collected
 ```
 
@@ -60,7 +66,7 @@ python -m sector_signals analyze --store data    # the same test on what you col
   tested on a small file in the source's layout; the Fed yields sample copies the live file's first rows, and the
   others follow the published layout as I understand it. If one is wrong, that source is reported as failed and
   the rest are still saved.
-- The AWS setup is one file, `dist/sector-signals.yaml`. See `aws/README.md`: about 2 cents a month, up to 12 with a failure e-mail.
+- The AWS setup is one file, `dist/sector-signals.yaml`. See `aws/README.md`: about 2 to 5 cents a month, up to 15 with a failure e-mail.
 
 ## How the test stays honest
 

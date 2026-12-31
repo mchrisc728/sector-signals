@@ -4,6 +4,9 @@ from __future__ import annotations
 from datetime import date
 from html import escape
 
+import pandas as pd
+
+from .ai_attention import STORIES
 from .ai_evidence import EVIDENCE
 from .ai_news import load_events
 from .features import LABELS
@@ -112,8 +115,11 @@ def recent_section(recent: dict, power: dict | None) -> str:
 """
 
 
-def ai_section() -> str:
+def ai_section(power: dict) -> str:
     launches = load_events()
+    stories = pd.read_csv(STORIES, parse_dates=["date"]).query("kind == 'scary'")
+    scary = "".join(f"<li>{d.strftime('%b')} {d.day}, {d.year}: <a href=\"{escape(link)}\">{escape(n)}</a></li>"
+                    for d, n, link in zip(stories["date"], stories["name"], stories["source"]))
     rows = "".join(f"<tr><td>{escape(topic)}</td><td>{way}</td><td>{escape(finding)} "
                    f'<a href="{escape(link)}">{escape(source)}</a></td></tr>'
                    for topic, way, finding, source, link in EVIDENCE)
@@ -123,12 +129,24 @@ def ai_section() -> str:
 <p>The idea: companies with big staffs use AI to cut pay and earn more, so sectors that spend most on people should gain from AI news. Published evidence is split. It helped at first, but in 2026 markets treated several data sellers and brokers as businesses AI could replace.</p>
 <div class=scroll><table class=wide><thead><tr><th>About</th><th>For the idea?</th><th>What was found</th></tr></thead><tbody>{rows}</tbody></table></div>
 <p>The three February 2026 rows were found by looking for falls, so they show that it happened and not that it is typical. Bloomberg is private and Vanguard is owned by its funds, so neither has a share price to test. Listed data sellers, brokers and fund managers stand in for them.</p>
-<p><strong>The proper test is written and waiting for data.</strong> It takes {len(launches)} launches, all listed before any returns were pulled, and compares each of 49 industries with the market over the launch day and the next five trading days. It then checks whether industries with a higher pay share in 2022 did better, and repeats everything on random dates to see what luck gives. Twenty launches is few: only large, repeated moves will stand out.</p>
-<details><summary>Show the {len(launches)} launches</summary><ul class=dates>{dates}</ul></details></section>
+<h3>The test that is waiting for data</h3>
+<p>None of this has run on real returns yet. The rules below were set before any were looked at.</p>
+<div class=scroll><table class=wide><thead><tr><th>Part</th><th>What it does</th><th>Why</th></tr></thead><tbody>
+<tr><td>Jumps in attention (main)</td><td>Finds days when AI was read about on Wikipedia and reported in US news at least 25% more than usual, and more than on any other day in the last 60</td><td>Dates come from what people read and what got covered, not from anyone's choice</td></tr>
+<tr><td>A label for each jump</td><td>Launch, scary story, market story or something else, from the words in that day's news</td><td>Launches and warnings could move stocks in opposite ways</td></tr>
+<tr><td>Stock stories set apart</td><td>Leaves out jumps that were mostly about stocks, or that came right after a big market move. Also counts from the day after</td><td>A big fall makes news too, so it could look like its own cause</td></tr>
+<tr><td>{len(launches)} launches (second check)</td><td>The same test on a list of model launches fixed earlier</td><td>It shows whether the answer depends on how dates are picked</td></tr>
+<tr><td>Longer windows</td><td>About one and two quarterly reports after each date, next to the first five trading days</td><td>Staff cuts may only show in later results</td></tr>
+</tbody></table></div>
+<p>Each run compares 49 industries with the market and checks whether those with a higher pay share in 2022 did better.</p>
+<p><strong>What it can't show.</strong> The long windows overlap. Since ChatGPT there have been only about 16 separate quarters, and rates, tariffs and elections moved in the same months. Only large, repeated moves will stand out. On made-up markets, the one-quarter test caught an extra 3% gain per launch {power["3%"]["one quarterly report"]:.0%} of the time and a 10% gain almost always.</p>
+<details><summary>Show the {len(launches)} launches</summary><ul class=dates>{dates}</ul></details>
+<details><summary>Show the scary stories used only to help name a jump</summary><ul class=dates>{scary}</ul></details></section>
 """
 
 
-def page(r: dict, recent: dict | None = None, power: dict | None = None) -> str:
+def page(r: dict, recent: dict | None = None, power: dict | None = None,
+         long_power: dict | None = None) -> str:
     plan, trade, luck = r["plan"], r["trading"], r["luck"]
     pick, market = trade["indicator_pick"], trade["market"]
     fit_end = int(plan["holdout"][:4]) - (1 if plan["holdout"].endswith("-01") else 0)
@@ -178,7 +196,7 @@ def page(r: dict, recent: dict | None = None, power: dict | None = None) -> str:
 <div class=funnel>{long_label}{funnel}</div></div>
 
 {recent_section(recent, power) if recent else ""}
-{ai_section() if recent else ""}
+{ai_section(long_power["found"]) if long_power else ""}
 <section><h2>{"The long test: what the regressions show" if recent else "What the regressions show"}</h2>
 <p>Each number is a t value: how far the link stands out from noise. Beyond about 2 in either direction looks interesting alone, but with {r['pairs']} tries a few will do so by luck. Compare the two maps: a real link would keep its color.</p>
 <div class=key><i style="{shade(4)}"></i>Sector beat the market after a higher reading <i style="{shade(-4)}"></i>Sector trailed it</div>

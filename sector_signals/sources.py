@@ -10,11 +10,15 @@ import csv
 import html
 import io
 import json
+import os
 import re
+import time
+import urllib.error
+import urllib.parse
 import urllib.request
 import zipfile
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from typing import Callable
 
 import pandas as pd
@@ -60,14 +64,39 @@ BLS_JOBS = {
     "CEU0000000001": "jobs_all", "CEU5000000001": "jobs_information", "CEU5552000001": "jobs_finance",
     "CEU6000000001": "jobs_business_services", "CEU6054150001": "jobs_computer_services",
 }
+ATTENTION_START = date(2022, 1, 1)  # ten months before ChatGPT, to learn what a usual day looks like
+WIKI = "https://wikimedia.org/api/rest_v1/metrics/pageviews/per-article/en.wikipedia/all-access/user/"
+# Some pages were renamed and views are counted per name, so every name we know of is listed and they are added up.
+WIKI_PAGES = {
+    "ai_reads_topic": ["Artificial_intelligence", "Large_language_model", "Artificial_general_intelligence"],
+    "ai_reads_products": ["ChatGPT", "Claude_(language_model)", "Claude_AI", "Gemini_(chatbot)", "Google_Gemini",
+                          "Gemini_(language_model)", "Bard_(chatbot)", "DeepSeek", "DeepSeek_(chatbot)"],
+    "ai_reads_companies": ["OpenAI", "Anthropic"],
+    "ai_reads_fear": ["AI_takeover", "AI_safety", "Technological_unemployment",
+                      "Existential_risk_from_artificial_intelligence",
+                      "Existential_risk_from_artificial_general_intelligence"],
+}
+GDELT = "https://api.gdeltproject.org/api/v2/doc/doc?"
+AI_WORDS = '("artificial intelligence" OR chatgpt OR openai OR anthropic)'
+# US stories in English that mention AI, and those that also use words of one theme.
+NEWS_THEMES = {
+    "ai_news_stories": "",
+    "ai_news_fear": '(layoffs OR "job losses" OR "job cuts" OR "replace workers" OR extinction OR "existential threat")',
+    "ai_news_market": '(stocks OR nasdaq OR selloff OR "wall street" OR "share price")',
+    "ai_news_launch": '(unveils OR unveiled OR launches OR launched OR "new model")',
+}
+NEWS_PAUSE, NEWS_LIMIT = 7, 240  # seconds. GDELT asks for at most one request every five.
 MONTHS = {m: i for i, m in enumerate(
     "JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC".split(), 1)}
 
 
 def download(url: str, body: dict | None = None) -> bytes:
     data = json.dumps(body).encode() if body is not None else None
-    request = urllib.request.Request(url, data=data, headers={
-        "User-Agent": "sector-signals/1.0", "Content-Type": "application/json"})
+    agent = "sector-signals/1.0"
+    contact = os.environ.get("WIKI_CONTACT", "").strip()
+    if contact and url.startswith(WIKI):  # Wikipedia asks automated readers for a contact. Nobody else is sent it.
+        agent += f" ({contact})"
+    request = urllib.request.Request(url, data=data, headers={"User-Agent": agent, "Content-Type": "application/json"})
     with urllib.request.urlopen(request, timeout=60) as response:
         return response.read()
 
@@ -207,7 +236,60 @@ def read_payroll(raw: bytes) -> dict[str, pd.Series]:
     return out
 
 
+def read_views(raw: bytes) -> pd.Series:
+    return _series({pd.Timestamp(i["timestamp"][:8]): i["views"] for i in json.loads(raw)["items"]})
+
+
+def read_news(raw: bytes) -> tuple[pd.Series, pd.Series]:
+    """Matching stories a day, and all stories watched that day."""
+    try:
+        rows = json.loads(raw)["timeline"][0]["data"]
+    except (ValueError, KeyError, IndexError):  # it answers a refused query with a sentence
+        raise ValueError(f"GDELT sent no timeline: {raw[:120].decode('utf-8', 'replace').strip()}") from None
+    days = [pd.Timestamp(r["date"][:8]) for r in rows]
+    return _series(dict(zip(days, (r["value"] for r in rows)))), _series(dict(zip(days, (r["norm"] for r in rows))))
+
+
 # ---------- fetchers ----------
+
+def fetch_views(get=download) -> dict[str, pd.Series]:
+    """Daily views by people, for each group of Wikipedia pages. Days before a page existed count as none."""
+    span = f"/daily/{ATTENTION_START:%Y%m%d}/{date.today() - timedelta(days=2):%Y%m%d}"
+    out = {}
+    for name, pages in WIKI_PAGES.items():
+        found = []
+        for page in pages:
+            try:
+                found.append(read_views(get(WIKI + urllib.parse.quote(page, safe="") + span)))
+            except urllib.error.HTTPError as error:
+                if error.code != 404:  # 404 means no views under that name
+                    raise
+        if found:
+            out[name] = pd.concat(found, axis=1).sum(axis=1)
+    return out
+
+
+def fetch_news(get=download, wait=time.sleep, clock=time.monotonic) -> dict[str, pd.Series]:
+    """Daily story counts. The archive often says it is busy, so each question is asked again, more slowly each time.
+
+    What is still unanswered after NEWS_LIMIT seconds is left for the next run and reported as missing."""
+    span = {"mode": "timelinevolraw", "format": "json", "STARTDATETIME": f"{ATTENTION_START:%Y%m%d}000000",
+            "ENDDATETIME": f"{date.today() - timedelta(days=1):%Y%m%d}235959"}
+    out, refused, problem, stop = {}, 0, None, clock() + NEWS_LIMIT
+    for name, theme in NEWS_THEMES.items():
+        query = " ".join(x for x in (AI_WORDS, theme, "sourcecountry:US") if x)
+        while name not in out and clock() < stop:
+            try:
+                out[name], watched = read_news(get(GDELT + urllib.parse.urlencode({"query": query, **span})))
+                out.setdefault("news_all", watched)
+                wait(NEWS_PAUSE)
+            except (OSError, ValueError) as error:  # OSError covers refusals and time-outs
+                refused, problem = refused + 1, error
+                wait(NEWS_PAUSE * min(refused + 1, 5))
+    if not out:
+        raise ValueError(f"no answer after {refused} tries. Last: {type(problem).__name__}: {problem}")
+    return out
+
 
 def fetch_bls(names: dict[str, str], first_year: int, since: date | None, get=download) -> dict[str, pd.Series]:
     """BLS gives ten years a request without a key, and 25 requests a day."""
@@ -254,5 +336,7 @@ SOURCES = [
            lambda since, get: read_census(get(CENSUS))),
     Source("census_payroll_2022", tuple(f"payroll_share_{i}" for i in PAYROLL_CODES),
            lambda since, get: read_payroll(get(PAYROLL))),
+    Source("wikipedia_ai_views", tuple(WIKI_PAGES), lambda since, get: fetch_views(get)),
+    Source("gdelt_ai_news", ("ai_news_stories", "news_all", *list(NEWS_THEMES)[1:]), lambda since, get: fetch_news(get)),  # slowest, so last
 ]
 ALL_SERIES = [name for source in SOURCES for name in source.series]

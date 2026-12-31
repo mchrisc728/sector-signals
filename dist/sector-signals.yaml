@@ -11,6 +11,10 @@ Parameters:
     Default: ENABLED
     AllowedValues: [ENABLED, DISABLED]
     Description: Collects new data every Monday morning. DISABLED means only when you start it by hand.
+  WikipediaContact:
+    Type: String
+    Default: ""
+    Description: Optional. Wikipedia asks automated readers for an email or web address and may refuse without one. Only Wikipedia is sent it.
   SqlTable:
     Type: String
     Default: "no"
@@ -87,9 +91,11 @@ Resources:
       Layers: [!Sub "arn:aws:lambda:${AWS::Region}:336392948345:layer:AWSSDKPandas-Python313:18"]
       Role: !GetAtt CollectorRole.Arn
       MemorySize: 1024
-      Timeout: 600
+      Timeout: 900
       Environment:
-        Variables: {STORE: !Sub "s3://${Data}/store"}
+        Variables:
+          STORE: !Sub "s3://${Data}/store"
+          WIKI_CONTACT: !Ref WikipediaContact
       Code:
         ZipFile: |
           from __future__ import annotations
@@ -106,11 +112,15 @@ Resources:
           import html
           import io
           import json
+          import os
           import re
+          import time
+          import urllib.error
+          import urllib.parse
           import urllib.request
           import zipfile
           from dataclasses import dataclass
-          from datetime import date
+          from datetime import date, timedelta
           from typing import Callable
 
           import pandas as pd
@@ -156,14 +166,39 @@ Resources:
               "CEU0000000001": "jobs_all", "CEU5000000001": "jobs_information", "CEU5552000001": "jobs_finance",
               "CEU6000000001": "jobs_business_services", "CEU6054150001": "jobs_computer_services",
           }
+          ATTENTION_START = date(2022, 1, 1)  # ten months before ChatGPT, to learn what a usual day looks like
+          WIKI = "https://wikimedia.org/api/rest_v1/metrics/pageviews/per-article/en.wikipedia/all-access/user/"
+          # Some pages were renamed and views are counted per name, so every name we know of is listed and they are added up.
+          WIKI_PAGES = {
+              "ai_reads_topic": ["Artificial_intelligence", "Large_language_model", "Artificial_general_intelligence"],
+              "ai_reads_products": ["ChatGPT", "Claude_(language_model)", "Claude_AI", "Gemini_(chatbot)", "Google_Gemini",
+                                    "Gemini_(language_model)", "Bard_(chatbot)", "DeepSeek", "DeepSeek_(chatbot)"],
+              "ai_reads_companies": ["OpenAI", "Anthropic"],
+              "ai_reads_fear": ["AI_takeover", "AI_safety", "Technological_unemployment",
+                                "Existential_risk_from_artificial_intelligence",
+                                "Existential_risk_from_artificial_general_intelligence"],
+          }
+          GDELT = "https://api.gdeltproject.org/api/v2/doc/doc?"
+          AI_WORDS = '("artificial intelligence" OR chatgpt OR openai OR anthropic)'
+          # US stories in English that mention AI, and those that also use words of one theme.
+          NEWS_THEMES = {
+              "ai_news_stories": "",
+              "ai_news_fear": '(layoffs OR "job losses" OR "job cuts" OR "replace workers" OR extinction OR "existential threat")',
+              "ai_news_market": '(stocks OR nasdaq OR selloff OR "wall street" OR "share price")',
+              "ai_news_launch": '(unveils OR unveiled OR launches OR launched OR "new model")',
+          }
+          NEWS_PAUSE, NEWS_LIMIT = 7, 240  # seconds. GDELT asks for at most one request every five.
           MONTHS = {m: i for i, m in enumerate(
               "JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC".split(), 1)}
 
 
           def download(url: str, body: dict | None = None) -> bytes:
               data = json.dumps(body).encode() if body is not None else None
-              request = urllib.request.Request(url, data=data, headers={
-                  "User-Agent": "sector-signals/1.0", "Content-Type": "application/json"})
+              agent = "sector-signals/1.0"
+              contact = os.environ.get("WIKI_CONTACT", "").strip()
+              if contact and url.startswith(WIKI):  # Wikipedia asks automated readers for a contact. Nobody else is sent it.
+                  agent += f" ({contact})"
+              request = urllib.request.Request(url, data=data, headers={"User-Agent": agent, "Content-Type": "application/json"})
               with urllib.request.urlopen(request, timeout=60) as response:
                   return response.read()
 
@@ -303,7 +338,60 @@ Resources:
               return out
 
 
+          def read_views(raw: bytes) -> pd.Series:
+              return _series({pd.Timestamp(i["timestamp"][:8]): i["views"] for i in json.loads(raw)["items"]})
+
+
+          def read_news(raw: bytes) -> tuple[pd.Series, pd.Series]:
+              """Matching stories a day, and all stories watched that day."""
+              try:
+                  rows = json.loads(raw)["timeline"][0]["data"]
+              except (ValueError, KeyError, IndexError):  # it answers a refused query with a sentence
+                  raise ValueError(f"GDELT sent no timeline: {raw[:120].decode('utf-8', 'replace').strip()}") from None
+              days = [pd.Timestamp(r["date"][:8]) for r in rows]
+              return _series(dict(zip(days, (r["value"] for r in rows)))), _series(dict(zip(days, (r["norm"] for r in rows))))
+
+
           # ---------- fetchers ----------
+
+          def fetch_views(get=download) -> dict[str, pd.Series]:
+              """Daily views by people, for each group of Wikipedia pages. Days before a page existed count as none."""
+              span = f"/daily/{ATTENTION_START:%Y%m%d}/{date.today() - timedelta(days=2):%Y%m%d}"
+              out = {}
+              for name, pages in WIKI_PAGES.items():
+                  found = []
+                  for page in pages:
+                      try:
+                          found.append(read_views(get(WIKI + urllib.parse.quote(page, safe="") + span)))
+                      except urllib.error.HTTPError as error:
+                          if error.code != 404:  # 404 means no views under that name
+                              raise
+                  if found:
+                      out[name] = pd.concat(found, axis=1).sum(axis=1)
+              return out
+
+
+          def fetch_news(get=download, wait=time.sleep, clock=time.monotonic) -> dict[str, pd.Series]:
+              """Daily story counts. The archive often says it is busy, so each question is asked again, more slowly each time.
+
+              What is still unanswered after NEWS_LIMIT seconds is left for the next run and reported as missing."""
+              span = {"mode": "timelinevolraw", "format": "json", "STARTDATETIME": f"{ATTENTION_START:%Y%m%d}000000",
+                      "ENDDATETIME": f"{date.today() - timedelta(days=1):%Y%m%d}235959"}
+              out, refused, problem, stop = {}, 0, None, clock() + NEWS_LIMIT
+              for name, theme in NEWS_THEMES.items():
+                  query = " ".join(x for x in (AI_WORDS, theme, "sourcecountry:US") if x)
+                  while name not in out and clock() < stop:
+                      try:
+                          out[name], watched = read_news(get(GDELT + urllib.parse.urlencode({"query": query, **span})))
+                          out.setdefault("news_all", watched)
+                          wait(NEWS_PAUSE)
+                      except (OSError, ValueError) as error:  # OSError covers refusals and time-outs
+                          refused, problem = refused + 1, error
+                          wait(NEWS_PAUSE * min(refused + 1, 5))
+              if not out:
+                  raise ValueError(f"no answer after {refused} tries. Last: {type(problem).__name__}: {problem}")
+              return out
+
 
           def fetch_bls(names: dict[str, str], first_year: int, since: date | None, get=download) -> dict[str, pd.Series]:
               """BLS gives ten years a request without a key, and 25 requests a day."""
@@ -350,6 +438,8 @@ Resources:
                      lambda since, get: read_census(get(CENSUS))),
               Source("census_payroll_2022", tuple(f"payroll_share_{i}" for i in PAYROLL_CODES),
                      lambda since, get: read_payroll(get(PAYROLL))),
+              Source("wikipedia_ai_views", tuple(WIKI_PAGES), lambda since, get: fetch_views(get)),
+              Source("gdelt_ai_news", ("ai_news_stories", "news_all", *list(NEWS_THEMES)[1:]), lambda since, get: fetch_news(get)),  # slowest, so last
           ]
           ALL_SERIES = [name for source in SOURCES for name in source.series]
 
@@ -613,7 +703,7 @@ Resources:
           classification: parquet
           projection.enabled: "true"
           projection.series.type: enum
-          projection.series.values: "sector_NoDur,sector_Durbl,sector_Manuf,sector_Enrgy,sector_Chems,sector_BusEq,sector_Telcm,sector_Utils,sector_Shops,sector_Hlth,sector_Money,sector_Other,market_excess,bill_return,daily12_NoDur,daily12_Durbl,daily12_Manuf,daily12_Enrgy,daily12_Chems,daily12_BusEq,daily12_Telcm,daily12_Utils,daily12_Shops,daily12_Hlth,daily12_Money,daily12_Other,daily49_Agric,daily49_Food,daily49_Soda,daily49_Beer,daily49_Smoke,daily49_Toys,daily49_Fun,daily49_Books,daily49_Hshld,daily49_Clths,daily49_Hlth,daily49_MedEq,daily49_Drugs,daily49_Chems,daily49_Rubbr,daily49_Txtls,daily49_BldMt,daily49_Cnstr,daily49_Steel,daily49_FabPr,daily49_Mach,daily49_ElcEq,daily49_Autos,daily49_Aero,daily49_Ships,daily49_Guns,daily49_Gold,daily49_Mines,daily49_Coal,daily49_Oil,daily49_Util,daily49_Telcm,daily49_PerSv,daily49_BusSv,daily49_Hardw,daily49_Softw,daily49_Chips,daily49_LabEq,daily49_Paper,daily49_Boxes,daily49_Trans,daily49_Whlsl,daily49_Rtail,daily49_Meals,daily49_Banks,daily49_Insur,daily49_RlEst,daily49_Fin,daily49_Other,daily_market_excess,daily_bill_return,yield_1y,yield_10y,credit_spread,dollar_old,dollar_new,oil_wti,cpi,unemployment,layoffs_all,layoffs_information,layoffs_finance,layoffs_business_services,jobs_all,jobs_information,jobs_finance,jobs_business_services,jobs_computer_services,new_business_all,new_business_likely_to_hire,payroll_share_Food,payroll_share_Books,payroll_share_Clths,payroll_share_Hlth,payroll_share_MedEq,payroll_share_Drugs,payroll_share_Cnstr,payroll_share_Steel,payroll_share_Mach,payroll_share_Autos,payroll_share_Aero,payroll_share_Oil,payroll_share_Util,payroll_share_Telcm,payroll_share_PerSv,payroll_share_BusSv,payroll_share_Hardw,payroll_share_Softw,payroll_share_Chips,payroll_share_Paper,payroll_share_Trans,payroll_share_Whlsl,payroll_share_Rtail,payroll_share_Meals,payroll_share_Banks,payroll_share_Insur,payroll_share_Fin"
+          projection.series.values: "sector_NoDur,sector_Durbl,sector_Manuf,sector_Enrgy,sector_Chems,sector_BusEq,sector_Telcm,sector_Utils,sector_Shops,sector_Hlth,sector_Money,sector_Other,market_excess,bill_return,daily12_NoDur,daily12_Durbl,daily12_Manuf,daily12_Enrgy,daily12_Chems,daily12_BusEq,daily12_Telcm,daily12_Utils,daily12_Shops,daily12_Hlth,daily12_Money,daily12_Other,daily49_Agric,daily49_Food,daily49_Soda,daily49_Beer,daily49_Smoke,daily49_Toys,daily49_Fun,daily49_Books,daily49_Hshld,daily49_Clths,daily49_Hlth,daily49_MedEq,daily49_Drugs,daily49_Chems,daily49_Rubbr,daily49_Txtls,daily49_BldMt,daily49_Cnstr,daily49_Steel,daily49_FabPr,daily49_Mach,daily49_ElcEq,daily49_Autos,daily49_Aero,daily49_Ships,daily49_Guns,daily49_Gold,daily49_Mines,daily49_Coal,daily49_Oil,daily49_Util,daily49_Telcm,daily49_PerSv,daily49_BusSv,daily49_Hardw,daily49_Softw,daily49_Chips,daily49_LabEq,daily49_Paper,daily49_Boxes,daily49_Trans,daily49_Whlsl,daily49_Rtail,daily49_Meals,daily49_Banks,daily49_Insur,daily49_RlEst,daily49_Fin,daily49_Other,daily_market_excess,daily_bill_return,yield_1y,yield_10y,credit_spread,dollar_old,dollar_new,oil_wti,cpi,unemployment,layoffs_all,layoffs_information,layoffs_finance,layoffs_business_services,jobs_all,jobs_information,jobs_finance,jobs_business_services,jobs_computer_services,new_business_all,new_business_likely_to_hire,payroll_share_Food,payroll_share_Books,payroll_share_Clths,payroll_share_Hlth,payroll_share_MedEq,payroll_share_Drugs,payroll_share_Cnstr,payroll_share_Steel,payroll_share_Mach,payroll_share_Autos,payroll_share_Aero,payroll_share_Oil,payroll_share_Util,payroll_share_Telcm,payroll_share_PerSv,payroll_share_BusSv,payroll_share_Hardw,payroll_share_Softw,payroll_share_Chips,payroll_share_Paper,payroll_share_Trans,payroll_share_Whlsl,payroll_share_Rtail,payroll_share_Meals,payroll_share_Banks,payroll_share_Insur,payroll_share_Fin,ai_reads_topic,ai_reads_products,ai_reads_companies,ai_reads_fear,ai_news_stories,news_all,ai_news_fear,ai_news_market,ai_news_launch"
           storage.location.template: !Sub "s3://${Data}/store/observations/series=${!series}/"
         PartitionKeys: [{Name: series, Type: string}]
         StorageDescriptor:
@@ -628,7 +718,7 @@ Resources:
 
 Outputs:
   FirstRun:
-    Description: Open this, press Test, and read which sources came in. It takes a minute or two.
+    Description: Open this, press Test, and read which sources came in. It takes one to seven minutes.
     Value: !Sub "https://${AWS::Region}.console.aws.amazon.com/lambda/home?region=${AWS::Region}#/functions/${Collector}?tab=testing"
   DataFile:
     Description: After a run, sector-signals-data.zip is here. Press Download.

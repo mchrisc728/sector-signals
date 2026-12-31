@@ -22,6 +22,15 @@ source for yields before then, most likely the Treasury's own yearly files.
 | Layoffs and payrolls: all, information, finance, business services, computer services | BLS | 2000 as loaded | Yes, yearly | Yes | Yes |
 | New business applications | [Census](https://www.census.gov/data/tables/time-series/econ/bfs/business-formation-statistics.html) | 2004 | Yes | Yes, a federal agency | Yes |
 | Pay as a share of sales, 2022, by industry | [Census](https://www.census.gov/data/datasets/2022/econ/susb/2022-susb.html) | 2022 only | No | Yes | Yes |
+| Daily views of AI pages on Wikipedia | [Wikimedia](https://doc.wikimedia.org/generated-data-platform/aqs/analytics-api/documentation/access-policy.html) | 2015, 2022 as loaded | No | Yes, [CC0](https://doc.wikimedia.org/generated-data-platform/aqs/analytics-api/documentation/access-policy.html) | Yes |
+| Daily share of US news stories about AI | [GDELT Project](https://blog.gdeltproject.org/gdelt-doc-2-0-api-debuts/) | 2017, 2022 as loaded | Rarely | Yes, any use with credit, as [others quote its terms](https://hyperresearch.ai/guides/gdelt-api) | Yes, cite the GDELT Project and link to it |
+
+**Two weak spots.** Wikimedia [asks](https://phabricator.wikimedia.org/T400119) automated readers to name a contact and may refuse
+those that don't. The AWS setup has an optional box for one. GDELT is often too busy to answer (HTTP 429), so the loader asks
+slowly for up to four minutes and reports what is still missing. Its own first notes say three months of history;
+[later guides](https://gdeltcloud.com/gdelt-api) say its daily counts go back to 2017. The first run will settle that.
+
+Google Trends was left out: it has no open download without an application, and it rescales its numbers on every request.
 
 BLS allows 25 requests a day and ten years a request without a key. The first run uses eleven, later runs two.
 

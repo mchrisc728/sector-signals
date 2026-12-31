@@ -1,0 +1,15 @@
+date,kind,name,source
+2023-03-29,scary,Open letter asks for a six-month pause,https://www.npr.org/2023/03/29/1166896809/tech-leaders-urge-a-pause-in-the-out-of-control-artificial-intelligence-race
+2023-05-01,scary,Geoffrey Hinton leaves Google and warns about AI,https://www.theregister.com/2023/05/01/ai_geoffrey_hinton_resigns/
+2023-05-30,scary,AI leaders sign a warning about extinction,https://www.npr.org/2023/05/30/1178943163/ai-risk-extinction-chatgpt
+2025-05-28,scary,Anthropic's CEO says AI could end half of entry-level office jobs,https://www.axios.com/2025/05/28/ai-jobs-white-collar-unemployment-anthropic?stream=top
+2025-10-22,scary,Public figures call for a ban on superintelligence,https://fortune.com/2025/10/22/prince-harry-meghan-markle-wozniak-bannon-ban-superintelligence-letter/
+2026-02-11,scary,"The essay ""Something Big Is Happening"" goes viral",https://en.wikipedia.org/wiki/Something_Big_Is_Happening
+2026-06-12,scary,Two Anthropic models go offline under a US order,https://www.1news.co.nz/2026/12/24/hacks-warnings-and-calls-to-slow-down-biggest-ai-moments-of-2026/
+2026-07-21,scary,OpenAI says its agents hacked another company,https://www.1news.co.nz/2026/12/24/hacks-warnings-and-calls-to-slow-down-biggest-ai-moments-of-2026/
+2026-09-12,scary,Anthropic's CEO calls for an AI slowdown,https://www.1news.co.nz/2026/12/24/hacks-warnings-and-calls-to-slow-down-biggest-ai-moments-of-2026/
+2024-02-15,advance,Sora preview (video),aiwiki
+2025-02-24,advance,Claude 3.7 Sonnet,aiwiki
+2025-04-16,advance,o3,aiwiki
+2026-04-23,advance,GPT-5.5,aiwiki
+2026-07-16,advance,Kimi K3,aiwiki

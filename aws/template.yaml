@@ -11,6 +11,10 @@ Parameters:
     Default: ENABLED
     AllowedValues: [ENABLED, DISABLED]
     Description: Collects new data every Monday morning. DISABLED means only when you start it by hand.
+  WikipediaContact:
+    Type: String
+    Default: ""
+    Description: Optional. Wikipedia asks automated readers for an email or web address and may refuse without one. Only Wikipedia is sent it.
   SqlTable:
     Type: String
     Default: "no"
@@ -87,9 +91,11 @@ Resources:
       Layers: [!Sub "arn:aws:lambda:${AWS::Region}:336392948345:layer:AWSSDKPandas-Python313:18"]
       Role: !GetAtt CollectorRole.Arn
       MemorySize: 1024
-      Timeout: 600
+      Timeout: 900
       Environment:
-        Variables: {STORE: !Sub "s3://${Data}/store"}
+        Variables:
+          STORE: !Sub "s3://${Data}/store"
+          WIKI_CONTACT: !Ref WikipediaContact
       Code:
         ZipFile: "@@CODE@@"
 
@@ -176,7 +182,7 @@ Resources:
 
 Outputs:
   FirstRun:
-    Description: Open this, press Test, and read which sources came in. It takes a minute or two.
+    Description: Open this, press Test, and read which sources came in. It takes one to seven minutes.
     Value: !Sub "https://${AWS::Region}.console.aws.amazon.com/lambda/home?region=${AWS::Region}#/functions/${Collector}?tab=testing"
   DataFile:
     Description: After a run, sector-signals-data.zip is here. Press Download.

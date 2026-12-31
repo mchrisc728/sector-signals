@@ -8,13 +8,13 @@ failure e-mail and a table for SQL queries. The sector returns may not be passed
 
 ## Cost
 
-About **2 cents a month**, or up to 12 cents with the optional failure e-mail, at US East prices seen on December 30, 2026.
+About **2 to 5 cents a month**, or up to 15 cents with the optional failure e-mail, at US East prices seen on December 30, 2026.
 
 | Part | Assumption | A month |
 |---|---|---|
 | [S3 storage](https://builder.aws.com/content/3MsnWYkMSmEeop3AwJy5hOA2mPE/amazon-s-decoded-the-five-prices-behind-one-bucket) | Up to 0.5 GB with old copies, $0.023 a GB | $0.01 |
 | S3 requests | About 100 writes and 200 reads | under $0.01 |
-| [Lambda](https://aws.amazon.com/lambda/pricing/) | 4.3 runs of 2 minutes at 1 GB, before the free tier | under $0.01 |
+| [Lambda](https://aws.amazon.com/lambda/pricing/) | 4.3 runs of 2 to 7 minutes at 1 GB, before the free tier | $0.01 to $0.03 |
 | [Weekly start](https://aws.amazon.com/eventbridge/pricing) | About 4 | under $0.01 |
 | [Logs](https://aws.amazon.com/cloudwatch/pricing/) | Inside 5 GB free | $0 |
 | [Alarm](https://aws.amazon.com/cloudwatch/pricing/) | One, if not covered by the 10 free ones | $0.10 |
@@ -26,15 +26,19 @@ The assumptions are guesses until it has run once. Set an AWS budget alert anywa
 
 1. In the AWS console, open **CloudFormation** in the region you use and choose **Create stack**, **With new resources**.
 2. Choose **Upload a template file** and pick `dist/sector-signals.yaml`.
-3. Name the stack `sector-signals` and leave the three settings as they are.
+3. Name the stack `sector-signals` and leave the four settings as they are.
 4. Tick the box about IAM resources and press **Submit**.
 
 ## First run
 
 1. When the stack says `CREATE_COMPLETE`, open its **Outputs** tab and the **FirstRun** link.
-2. Press **Test**. Any test event will do. It takes a minute or two.
-3. The answer lists all 14 sources, each with "OK, through 2026-10" or "FAILED" and the reason. Good sources are saved even
+2. Press **Test**. Any test event will do. It takes one to seven minutes, because the
+   news archive has to be asked slowly.
+3. The answer lists all 16 sources, each with "OK, through 2026-10" or "FAILED" and the reason. Good sources are saved even
    when another fails, and pressing Test again is safe.
+
+If `wikipedia_ai_views` says 403, Wikipedia wants a contact: update the stack and fill in **WikipediaContact** with an email or web
+address of your choice. If `gdelt_ai_news` is missing some, press Test again later.
 
 A run started by hand shows as succeeded even if a source failed, so read the list. A weekly run with a failed source
 ends as an error.
