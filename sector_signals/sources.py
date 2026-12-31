@@ -37,6 +37,19 @@ SECTOR_NAMES = {
     "Utils": "Utilities", "Shops": "Retail", "Hlth": "Health care",
     "Money": "Finance", "Other": "Other",
 }
+INDUSTRIES = """Agric Food Soda Beer Smoke Toys Fun Books Hshld Clths Hlth MedEq Drugs Chems Rubbr Txtls BldMt Cnstr
+Steel FabPr Mach ElcEq Autos Aero Ships Guns Gold Mines Coal Oil Util Telcm PerSv BusSv Hardw Softw Chips LabEq Paper
+Boxes Trans Whlsl Rtail Meals Banks Insur RlEst Fin Other""".split()
+DAILY_START = pd.Timestamp("2015-01-01")  # enough for a quiet year before every AI date we test
+CENSUS = "https://www.census.gov/econ/bfs/csv/bfs_monthly.csv"
+BLS_MAIN = {"CUUR0000SA0": "cpi", "LNU04000000": "unemployment"}
+# Unadjusted figures. Thousands of layoffs and discharges, then thousands of people on payrolls.
+BLS_JOBS = {
+    "JTU000000000000000LDL": "layoffs_all", "JTU510000000000000LDL": "layoffs_information",
+    "JTU520000000000000LDL": "layoffs_finance", "JTU540099000000000LDL": "layoffs_business_services",
+    "CEU0000000001": "jobs_all", "CEU5000000001": "jobs_information", "CEU5552000001": "jobs_finance",
+    "CEU6000000001": "jobs_business_services", "CEU6054150001": "jobs_computer_services",
+}
 MONTHS = {m: i for i, m in enumerate(
     "JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC".split(), 1)}
 
@@ -61,8 +74,9 @@ def month_end(year: int, month: int) -> pd.Timestamp:
 
 # ---------- readers: bytes in, {series_id: Series} out ----------
 
-def read_french(raw: bytes, columns: dict[str, str], section: str | None = None) -> dict[str, pd.Series]:
-    """Monthly rows of a Ken French zip. `section` is the title above the wanted table."""
+def read_french(raw: bytes, columns: dict[str, str], section: str | None = None,
+                daily: bool = False) -> dict[str, pd.Series]:
+    """One table of a Ken French zip. `section` is the title above it. Daily rows start at DAILY_START."""
     with zipfile.ZipFile(io.BytesIO(raw)) as z:
         lines = z.read(z.namelist()[0]).decode("latin-1").splitlines()
     start = 0
@@ -75,9 +89,11 @@ def read_french(raw: bytes, columns: dict[str, str], section: str | None = None)
             if len(cells) > 1 and cells[0] == "" and cells[1] in columns:
                 header = cells
             continue
-        if not re.fullmatch(r"\d{6}", cells[0]):
-            break  # the first non-monthly line ends the table
-        when = month_end(int(cells[0][:4]), int(cells[0][4:]))
+        if not re.fullmatch(r"\d{8}" if daily else r"\d{6}", cells[0]):
+            break  # the first line that isn't a date ends the table
+        when = pd.Timestamp(cells[0]) if daily else month_end(int(cells[0][:4]), int(cells[0][4:]))
+        if daily and when < DAILY_START:
+            continue
         for column, name in columns.items():
             value = float(cells[header.index(column)])
             if value > -99:  # -99.99 and -999 mean missing
@@ -147,12 +163,27 @@ def read_bls(raw: bytes, names: dict[str, str]) -> dict[str, pd.Series]:
     return out
 
 
+def read_census(raw: bytes) -> dict[str, pd.Series]:
+    """New business applications for the whole US, not seasonally adjusted."""
+    wanted = {"BA_BA": "new_business_all", "BA_HBA": "new_business_likely_to_hire"}
+    rows = {name: {} for name in wanted.values()}
+    for row in csv.DictReader(io.StringIO(raw.decode("utf-8-sig"))):
+        row = {k.strip().lower(): (v or "").strip() for k, v in row.items() if k}
+        if (row["naics_sector"], row["geo"], row["sa"]) != ("TOTAL", "US", "U") or row["series"] not in wanted:
+            continue
+        for name, month in MONTHS.items():
+            if re.fullmatch(r"\d+(\.\d+)?", row[name.lower()]):
+                rows[wanted[row["series"]]][month_end(int(row["year"]), month)] = float(row[name.lower()])
+    if not any(rows.values()):
+        raise ValueError("Census file: no US totals found")
+    return {name: _series(r) for name, r in rows.items() if r}
+
+
 # ---------- fetchers ----------
 
-def fetch_bls(since: date | None, get=download) -> dict[str, pd.Series]:
-    """BLS gives ten years a request without a key, so the first run takes eight requests."""
-    names = {"CUUR0000SA0": "cpi", "LNU04000000": "unemployment"}
-    first, last = (since.year - 1 if since else 1948), date.today().year
+def fetch_bls(names: dict[str, str], first_year: int, since: date | None, get=download) -> dict[str, pd.Series]:
+    """BLS gives ten years a request without a key, and 25 requests a day."""
+    first, last = (since.year - 1 if since else first_year), date.today().year
     parts: dict[str, list] = {n: [] for n in names.values()}
     for start in range(first, last + 1, 10):
         body = {"seriesid": list(names), "startyear": str(start), "endyear": str(min(start + 9, last))}
@@ -165,21 +196,33 @@ def fetch_bls(since: date | None, get=download) -> dict[str, pd.Series]:
 @dataclass(frozen=True)
 class Source:
     name: str
-    url: str
+    series: tuple[str, ...]  # what it should give; anything missing is reported
     fetch: Callable  # (since, get) -> {series_id: Series}
 
 
+def french(name: str, file: str, columns: dict[str, str], section: str | None = None, daily: bool = False) -> Source:
+    return Source(name, tuple(columns.values()),
+                  lambda since, get: read_french(get(FRENCH + file), columns, section, daily))
+
+
 SOURCES = [
-    Source("french_sectors", FRENCH + "12_Industry_Portfolios_CSV.zip", lambda since, get: read_french(
-        get(FRENCH + "12_Industry_Portfolios_CSV.zip"),
-        {s: f"sector_{s}" for s in SECTORS}, "Average Value Weighted Returns -- Monthly")),
-    Source("french_market", FRENCH + "F-F_Research_Data_Factors_CSV.zip", lambda since, get: read_french(
-        get(FRENCH + "F-F_Research_Data_Factors_CSV.zip"),
-        {"Mkt-RF": "market_excess", "RF": "bill_return"})),
-    Source("fed_yields", H15, lambda since, get: read_h15(get(H15))),
-    Source("fed_credit_spread", EBP, lambda since, get: read_ebp(get(EBP))),
-    Source("fed_dollar_old", DOLLAR_OLD, lambda since, get: read_dollar(get(DOLLAR_OLD), "dollar_old")),
-    Source("fed_dollar_new", DOLLAR_NEW, lambda since, get: read_dollar(get(DOLLAR_NEW), "dollar_new")),
-    Source("eia_oil", OIL, lambda since, get: read_oil(get(OIL))),
-    Source("bls_prices_jobs", BLS, fetch_bls),
+    french("french_sectors", "12_Industry_Portfolios_CSV.zip", {s: f"sector_{s}" for s in SECTORS},
+           "Average Value Weighted Returns -- Monthly"),
+    french("french_market", "F-F_Research_Data_Factors_CSV.zip", {"Mkt-RF": "market_excess", "RF": "bill_return"}),
+    french("french_sectors_daily", "12_Industry_Portfolios_daily_CSV.zip", {s: f"daily12_{s}" for s in SECTORS},
+           "Average Value Weighted Returns -- Daily", daily=True),
+    french("french_industries_daily", "49_Industry_Portfolios_daily_CSV.zip", {i: f"daily49_{i}" for i in INDUSTRIES},
+           "Average Value Weighted Returns -- Daily", daily=True),
+    french("french_market_daily", "F-F_Research_Data_Factors_daily_CSV.zip",
+           {"Mkt-RF": "daily_market_excess", "RF": "daily_bill_return"}, daily=True),
+    Source("fed_yields", ("yield_1y", "yield_10y"), lambda since, get: read_h15(get(H15))),
+    Source("fed_credit_spread", ("credit_spread",), lambda since, get: read_ebp(get(EBP))),
+    Source("fed_dollar_old", ("dollar_old",), lambda since, get: read_dollar(get(DOLLAR_OLD), "dollar_old")),
+    Source("fed_dollar_new", ("dollar_new",), lambda since, get: read_dollar(get(DOLLAR_NEW), "dollar_new")),
+    Source("eia_oil", ("oil_wti",), lambda since, get: read_oil(get(OIL))),
+    Source("bls_prices_jobs", tuple(BLS_MAIN.values()), lambda since, get: fetch_bls(BLS_MAIN, 1948, since, get)),
+    Source("bls_layoffs_payrolls", tuple(BLS_JOBS.values()), lambda since, get: fetch_bls(BLS_JOBS, 2000, since, get)),
+    Source("census_new_businesses", ("new_business_all", "new_business_likely_to_hire"),
+           lambda since, get: read_census(get(CENSUS))),
 ]
+ALL_SERIES = [name for source in SOURCES for name in source.series]

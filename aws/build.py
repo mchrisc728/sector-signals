@@ -5,9 +5,13 @@
 Lambda runs a single index.py here, so the modules are joined into one. Their imports of each other are dropped.
 """
 import re
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).parents[1]
+sys.path.insert(0, str(ROOT))
+from sector_signals.sources import ALL_SERIES  # noqa: E402
+
 MODULES = ["sector_signals/sources.py", "sector_signals/store.py", "sector_signals/collect.py", "aws/handler.py"]
 OWN_IMPORT = re.compile(r"^from (__future__|\.\w+|sector_signals\.\w+) import .*\n", re.M)
 
@@ -21,7 +25,8 @@ def template() -> str:
     lines = code().splitlines()
     block = "\n".join(" " * 10 + line if line.strip() else "" for line in lines)
     out = (ROOT / "aws/template.yaml").read_text().replace('ZipFile: "@@CODE@@"', "ZipFile: |\n" + block)
-    if "@@CODE@@" in out or not out.isascii():
+    out = out.replace("@@SERIES@@", ",".join(ALL_SERIES))
+    if "@@" in out or not out.isascii():
         raise SystemExit("the template did not take the code, or holds characters a console upload may garble")
     return out
 

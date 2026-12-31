@@ -161,7 +161,7 @@ Resources:
           classification: parquet
           projection.enabled: "true"
           projection.series.type: enum
-          projection.series.values: "sector_NoDur,sector_Durbl,sector_Manuf,sector_Enrgy,sector_Chems,sector_BusEq,sector_Telcm,sector_Utils,sector_Shops,sector_Hlth,sector_Money,sector_Other,market_excess,bill_return,yield_1y,yield_10y,credit_spread,dollar_old,dollar_new,oil_wti,cpi,unemployment"
+          projection.series.values: "@@SERIES@@"
           storage.location.template: !Sub "s3://${Data}/store/observations/series=${!series}/"
         PartitionKeys: [{Name: series, Type: string}]
         StorageDescriptor:

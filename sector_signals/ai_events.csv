@@ -1,0 +1,23 @@
+date,group,name,source
+2022-11-30,model,ChatGPT (GPT-3.5),aiwiki
+2023-03-14,model,GPT-4 and Claude 1,aiwiki
+2023-07-11,model,Claude 2,aiwiki
+2023-12-06,model,Gemini 1.0,aiwiki
+2024-03-04,model,Claude 3,aiwiki
+2024-05-13,model,GPT-4o,aiwiki
+2024-06-20,model,Claude 3.5 Sonnet,aiwiki
+2024-09-12,model,o1-preview,aiwiki
+2024-12-11,model,Gemini 2.0 Flash,aiwiki
+2024-12-26,model,DeepSeek-V3,aiwiki
+2025-01-20,model,DeepSeek-R1,aiwiki
+2025-02-27,model,GPT-4.5,aiwiki
+2025-03-25,model,Gemini 2.5 Pro,aiwiki
+2025-05-22,model,Claude 4,aiwiki
+2025-08-07,model,GPT-5,aiwiki
+2025-11-18,model,Gemini 3,aiwiki
+2026-04-24,model,DeepSeek V4 preview,aiwiki
+2026-06-09,model,Claude Fable 5 and Mythos 5,aiwiki
+2026-09-03,model,GPT-6 Astra,aiwiki
+2026-09-30,model,Gemini 4 Argon,https://blog.google/innovation-and-ai/models-and-research/gemini-models/gemini-4-argon/
+2026-01-12,known_for_market,Claude Cowork,https://siliconangle.com/2026/01/12/anthropics-cowork-accessible-version-claude-code/
+2026-01-30,known_for_market,Claude Cowork plugins for job functions,https://siliconangle.com/2026/01/30/anthropic-debuts-claude-cowork-plugins-help-users-automate-tasks/

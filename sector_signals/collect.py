@@ -6,12 +6,13 @@ import pandas as pd
 from .sources import SOURCES, download
 from .store import Store
 
-FIRST_SERIES = {"bls_prices_jobs": "cpi"}
+# These sources can be asked for recent years only, once this series is in the store.
+FIRST_SERIES = {"bls_prices_jobs": "cpi", "bls_layoffs_payrolls": "jobs_all"}
 
 
 def collect(store: Store, sources=SOURCES, get=download, now=None) -> dict:
     now = pd.Timestamp(now) if now is not None else pd.Timestamp.now("UTC").tz_localize(None)
-    summary = {"started": now.isoformat(timespec="seconds"), "sources": {}, "series": {}, "failed": {}}
+    summary = {"started": now.isoformat(timespec="seconds"), "sources": {}, "series": {}, "missing": {}, "failed": {}}
     for source in sources:
         try:
             since = None
@@ -23,6 +24,9 @@ def collect(store: Store, sources=SOURCES, get=download, now=None) -> dict:
                 summary["series"][series_id] = {
                     **store.add(series_id, values, now), "through": f"{values.index[-1]:%Y-%m-%d}"}
             summary["sources"][source.name] = list(fetched)
+            missing = [i for i in source.series if i not in fetched]
+            if missing:
+                summary["missing"][source.name] = missing
         except Exception as error:  # one broken source must not stop the others
             summary["failed"][source.name] = f"{type(error).__name__}: {error}"
     store.log_run(summary)
@@ -37,6 +41,8 @@ def plain_words(summary: dict) -> dict:
         through = sorted({row["through"][:7] for row in rows})
         lines[name] = (f"OK, through {' and '.join(through)}, {sum(r['new'] for r in rows):,} new values, "
                        f"{sum(r['revised'] for r in rows):,} changed")
+        if name in summary["missing"]:
+            lines[name] = f"PARTLY, missing {', '.join(summary['missing'][name])}. The rest: {lines[name]}"
     for name, error in summary["failed"].items():
         lines[name] = f"FAILED: {error}"
     total = len(summary["sources"]) + len(summary["failed"])

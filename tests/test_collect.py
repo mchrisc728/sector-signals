@@ -38,6 +38,13 @@ H15_FILE = b'''"Series Description","1-month","1-year","10-year"
 1962-01-03,,3.24,4.03
 1962-01-04,,ND,3.99
 '''
+CENSUS_FILE = b"""sa,naics_sector,series,geo,year,jan,feb,mar,apr,may,jun,jul,aug,sep,oct,nov,dec
+U,TOTAL,BA_BA,US,2026,548819,506166,535628,650032,499268,497361,635310,478271,582422,427667,402855,
+U,TOTAL,BA_HBA,US,2026,150000,S,,,,,,,,,,
+U,NAICS11,BA_BA,US,2026,5299,5670,5254,5522,3756,3541,4209,3123,3872,2859,2748,
+A,TOTAL,BA_BA,US,2026,527347,499008,496350,508968,527266,532353,575501,530216,532413,500859,513508,
+U,TOTAL,BA_BA,PA,2026,1,1,1,1,1,1,1,1,1,1,1,
+"""
 OIL_PAGE = b"""<table><tr><th>Year</th><th>Jan</th></tr>
 <tr><td class='B4'>&nbsp;&nbsp;1986</td><td class='B3'>22.93</td><td class='B3'>15.46</td><td></td></tr>
 <tr><td>Release Date: 10/21/2026</td></tr></table>"""
@@ -48,18 +55,29 @@ EBP_FILE = b"date,gz_spread,ebp,est_prob\n1973-01-01,0.99,0.1,0.2\n1973-02-01,1.
 
 def bls_reply(body):
     years = range(int(body["startyear"]), int(body["endyear"]) + 1)
-    def rows(base):
-        out = [{"year": str(y), "period": "M01", "value": str(base + y - 1948)} for y in years]
-        out.append({"year": str(years[0]), "period": "M13", "value": "1.0"})
-        out.append({"year": str(years[0]), "period": "M10", "value": "-"})
+    def rows(series_id):
+        begins = {"C": 1948, "L": 1948, "J": 2001}[series_id[0]]
+        out = [{"year": str(y), "period": "M01", "value": str(24 + y - 1948)} for y in years if y >= begins]
+        if out:
+            out.append({"year": out[0]["year"], "period": "M13", "value": "1.0"})
+            out.append({"year": out[0]["year"], "period": "M10", "value": "-"})
         return out
     return json.dumps({"status": "REQUEST_SUCCEEDED", "message": [], "Results": {"series": [
-        {"seriesID": "CUUR0000SA0", "data": rows(24)}, {"seriesID": "LNU04000000", "data": rows(4)}]}}).encode()
+        {"seriesID": i, "data": rows(i)} for i in body["seriesid"]]}}).encode()
+
+
+def daily_zip(names, title="  Average Value Weighted Returns -- Daily"):
+    row = lambda day, value: f"{day}, " + ", ".join([value] * len(names))
+    return french_zip([row("20141231", "9.00"), row("20150102", "1.00"), row("20221130", "-0.50")],
+                      title=title, header="," + ",".join(n.ljust(5) for n in names))
 
 
 FILES = {src.FRENCH + "12_Industry_Portfolios_CSV.zip": french_zip(SECTOR_ROWS),
          src.FRENCH + "F-F_Research_Data_Factors_CSV.zip": FACTOR_ZIP,
-         src.H15: H15_FILE, src.EBP: EBP_FILE, src.DOLLAR_OLD: OLD_DOLLAR,
+         src.FRENCH + "12_Industry_Portfolios_daily_CSV.zip": daily_zip(src.SECTORS),
+         src.FRENCH + "49_Industry_Portfolios_daily_CSV.zip": daily_zip(src.INDUSTRIES),
+         src.FRENCH + "F-F_Research_Data_Factors_daily_CSV.zip": daily_zip(["Mkt-RF", "SMB", "HML", "RF"], title=""),
+         src.CENSUS: CENSUS_FILE, src.H15: H15_FILE, src.EBP: EBP_FILE, src.DOLLAR_OLD: OLD_DOLLAR,
          src.DOLLAR_NEW: NEW_DOLLAR, src.OIL: OIL_PAGE}
 
 
@@ -70,8 +88,8 @@ def web(url, body=None):
 def test_every_source_is_read(tmp_path):
     store = Store(tmp_path)
     summary = collect(store, get=web)
-    assert summary["failed"] == {}
-    assert len(summary["series"]) == 22
+    assert summary["failed"] == summary["missing"] == {}
+    assert list(summary["series"]) == src.ALL_SERIES
     assert store.as_of("sector_Durbl")["2026-09-30"] == pytest.approx(0.015)
     assert store.as_of("market_excess")["2026-10-31"] == pytest.approx(-0.01)
     assert list(store.as_of("yield_1y")) == [3.22, 3.24]           # ND is a holiday
@@ -81,6 +99,11 @@ def test_every_source_is_read(tmp_path):
     assert store.as_of("dollar_new")["2006-02-28"] == 100.5
     assert list(store.as_of("oil_wti").items()) == [(pd.Timestamp("1986-01-31"), 22.93), (pd.Timestamp("1986-02-28"), 15.46)]
     assert store.as_of("cpi").index[0] == pd.Timestamp("1948-01-31")
+    assert list(store.as_of("daily49_Chips").items()) == [
+        (pd.Timestamp("2015-01-02"), 0.01), (pd.Timestamp("2022-11-30"), -0.005)]   # 2014 is left out
+    assert store.as_of("new_business_all")["2026-11-30"] == 402855 and len(store.as_of("new_business_all")) == 11
+    assert len(store.as_of("new_business_likely_to_hire")) == 1    # S means withheld
+    assert store.as_of("layoffs_finance").index[0] == pd.Timestamp("2001-01-31")
     assert (store.as_of("cpi").index.month == 1).all()             # M13 averages and "-" are skipped
 
 
@@ -103,7 +126,7 @@ def test_later_bls_runs_ask_only_for_recent_years(tmp_path):
     store, asked = Store(tmp_path), []
     collect(store, get=web)
     collect(store, get=lambda url, body=None: (asked.append(body) if body else None) or web(url, body))
-    assert len(asked) == 1
+    assert [len(b["seriesid"]) for b in asked] == [2, 9]
 
 
 def test_a_revision_keeps_the_old_value(tmp_path):
@@ -130,10 +153,11 @@ def test_one_broken_source_does_not_stop_the_rest(tmp_path):
         return web(url, body)
     summary = collect(Store(tmp_path), get=flaky)
     assert list(summary["failed"]) == ["eia_oil"]
-    assert len(summary["series"]) == 21
+    assert len(summary["series"]) == len(src.ALL_SERIES) - 1
 
 
-@pytest.mark.parametrize("url", [src.H15, src.OIL, src.DOLLAR_NEW, src.FRENCH + "12_Industry_Portfolios_CSV.zip"])
+@pytest.mark.parametrize("url", [src.H15, src.OIL, src.DOLLAR_NEW, src.CENSUS, src.FRENCH + "12_Industry_Portfolios_CSV.zip",
+                                 src.FRENCH + "49_Industry_Portfolios_daily_CSV.zip"])
 def test_an_error_page_is_a_failure_and_never_stored(tmp_path, url):
     get = lambda u, body=None: b"<html>Sorry, down for maintenance</html>" if u == url else web(u, body)
     summary = collect(Store(tmp_path), get=get)
@@ -212,23 +236,33 @@ def test_the_built_job_runs_from_first_start_to_data_file(monkeypatch, tmp_path)
         job = built_job(tmp_path)
         answer = job.handler({}, None)
         json.dumps(answer)
-        assert answer["result"] == "8 of 8 sources came in"
+        assert answer["result"] == "13 of 13 sources came in"
         assert answer["sources"]["french_sectors"].startswith("OK, through 2026-09 and 2026-10, 23 new values")
         raw = s3.get_object(Bucket="test-bucket", Key="store/export/sector-signals-data.zip")["Body"].read()
-        assert len(Store(tmp_path / "home").load_export(raw)) == 22
+        assert len(Store(tmp_path / "home").load_export(raw)) == len(src.ALL_SERIES)
 
         broken.add(src.OIL)
         again = job.handler({"key1": "value1"}, None)           # the Test button's own sample event
-        assert again["result"] == "7 of 8 sources came in"
+        assert again["result"] == "12 of 13 sources came in"
         assert again["sources"]["eia_oil"] == "FAILED: TimeoutError: no answer"
         with pytest.raises(RuntimeError, match="eia_oil"):
             job.handler({"weekly": True}, None)
 
 
-def test_the_series_lists_match_what_is_collected(tmp_path):
-    names = set(collect(Store(tmp_path), get=web)["series"])
+def test_a_series_the_source_no_longer_gives_is_named(tmp_path):
+    def without_finance(url, body=None):
+        reply = web(url, body)
+        if url == src.BLS:
+            reply = reply.replace(b"JTU520000000000000LDL", b"JTU000000000000000LDL")
+        return reply
+    from sector_signals.collect import plain_words
+    lines = plain_words(collect(Store(tmp_path), get=without_finance))["sources"]
+    assert lines["bls_layoffs_payrolls"].startswith("PARTLY, missing layoffs_finance.")
+
+
+def test_the_sql_table_lists_every_series():
     listed = re.search(r'series\.values: "([^"]+)"', BUILT.read_text()).group(1).split(",")
-    assert set(listed) == names == set(built_job(tmp_path).SERIES)
+    assert listed == src.ALL_SERIES
 
 
 def test_the_aws_file_is_valid():

@@ -133,6 +133,19 @@ Resources:
               "Utils": "Utilities", "Shops": "Retail", "Hlth": "Health care",
               "Money": "Finance", "Other": "Other",
           }
+          INDUSTRIES = """Agric Food Soda Beer Smoke Toys Fun Books Hshld Clths Hlth MedEq Drugs Chems Rubbr Txtls BldMt Cnstr
+          Steel FabPr Mach ElcEq Autos Aero Ships Guns Gold Mines Coal Oil Util Telcm PerSv BusSv Hardw Softw Chips LabEq Paper
+          Boxes Trans Whlsl Rtail Meals Banks Insur RlEst Fin Other""".split()
+          DAILY_START = pd.Timestamp("2015-01-01")  # enough for a quiet year before every AI date we test
+          CENSUS = "https://www.census.gov/econ/bfs/csv/bfs_monthly.csv"
+          BLS_MAIN = {"CUUR0000SA0": "cpi", "LNU04000000": "unemployment"}
+          # Unadjusted figures. Thousands of layoffs and discharges, then thousands of people on payrolls.
+          BLS_JOBS = {
+              "JTU000000000000000LDL": "layoffs_all", "JTU510000000000000LDL": "layoffs_information",
+              "JTU520000000000000LDL": "layoffs_finance", "JTU540099000000000LDL": "layoffs_business_services",
+              "CEU0000000001": "jobs_all", "CEU5000000001": "jobs_information", "CEU5552000001": "jobs_finance",
+              "CEU6000000001": "jobs_business_services", "CEU6054150001": "jobs_computer_services",
+          }
           MONTHS = {m: i for i, m in enumerate(
               "JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC".split(), 1)}
 
@@ -157,8 +170,9 @@ Resources:
 
           # ---------- readers: bytes in, {series_id: Series} out ----------
 
-          def read_french(raw: bytes, columns: dict[str, str], section: str | None = None) -> dict[str, pd.Series]:
-              """Monthly rows of a Ken French zip. `section` is the title above the wanted table."""
+          def read_french(raw: bytes, columns: dict[str, str], section: str | None = None,
+                          daily: bool = False) -> dict[str, pd.Series]:
+              """One table of a Ken French zip. `section` is the title above it. Daily rows start at DAILY_START."""
               with zipfile.ZipFile(io.BytesIO(raw)) as z:
                   lines = z.read(z.namelist()[0]).decode("latin-1").splitlines()
               start = 0
@@ -171,9 +185,11 @@ Resources:
                       if len(cells) > 1 and cells[0] == "" and cells[1] in columns:
                           header = cells
                       continue
-                  if not re.fullmatch(r"\d{6}", cells[0]):
-                      break  # the first non-monthly line ends the table
-                  when = month_end(int(cells[0][:4]), int(cells[0][4:]))
+                  if not re.fullmatch(r"\d{8}" if daily else r"\d{6}", cells[0]):
+                      break  # the first line that isn't a date ends the table
+                  when = pd.Timestamp(cells[0]) if daily else month_end(int(cells[0][:4]), int(cells[0][4:]))
+                  if daily and when < DAILY_START:
+                      continue
                   for column, name in columns.items():
                       value = float(cells[header.index(column)])
                       if value > -99:  # -99.99 and -999 mean missing
@@ -243,12 +259,27 @@ Resources:
               return out
 
 
+          def read_census(raw: bytes) -> dict[str, pd.Series]:
+              """New business applications for the whole US, not seasonally adjusted."""
+              wanted = {"BA_BA": "new_business_all", "BA_HBA": "new_business_likely_to_hire"}
+              rows = {name: {} for name in wanted.values()}
+              for row in csv.DictReader(io.StringIO(raw.decode("utf-8-sig"))):
+                  row = {k.strip().lower(): (v or "").strip() for k, v in row.items() if k}
+                  if (row["naics_sector"], row["geo"], row["sa"]) != ("TOTAL", "US", "U") or row["series"] not in wanted:
+                      continue
+                  for name, month in MONTHS.items():
+                      if re.fullmatch(r"\d+(\.\d+)?", row[name.lower()]):
+                          rows[wanted[row["series"]]][month_end(int(row["year"]), month)] = float(row[name.lower()])
+              if not any(rows.values()):
+                  raise ValueError("Census file: no US totals found")
+              return {name: _series(r) for name, r in rows.items() if r}
+
+
           # ---------- fetchers ----------
 
-          def fetch_bls(since: date | None, get=download) -> dict[str, pd.Series]:
-              """BLS gives ten years a request without a key, so the first run takes eight requests."""
-              names = {"CUUR0000SA0": "cpi", "LNU04000000": "unemployment"}
-              first, last = (since.year - 1 if since else 1948), date.today().year
+          def fetch_bls(names: dict[str, str], first_year: int, since: date | None, get=download) -> dict[str, pd.Series]:
+              """BLS gives ten years a request without a key, and 25 requests a day."""
+              first, last = (since.year - 1 if since else first_year), date.today().year
               parts: dict[str, list] = {n: [] for n in names.values()}
               for start in range(first, last + 1, 10):
                   body = {"seriesid": list(names), "startyear": str(start), "endyear": str(min(start + 9, last))}
@@ -261,24 +292,36 @@ Resources:
           @dataclass(frozen=True)
           class Source:
               name: str
-              url: str
+              series: tuple[str, ...]  # what it should give; anything missing is reported
               fetch: Callable  # (since, get) -> {series_id: Series}
 
 
+          def french(name: str, file: str, columns: dict[str, str], section: str | None = None, daily: bool = False) -> Source:
+              return Source(name, tuple(columns.values()),
+                            lambda since, get: read_french(get(FRENCH + file), columns, section, daily))
+
+
           SOURCES = [
-              Source("french_sectors", FRENCH + "12_Industry_Portfolios_CSV.zip", lambda since, get: read_french(
-                  get(FRENCH + "12_Industry_Portfolios_CSV.zip"),
-                  {s: f"sector_{s}" for s in SECTORS}, "Average Value Weighted Returns -- Monthly")),
-              Source("french_market", FRENCH + "F-F_Research_Data_Factors_CSV.zip", lambda since, get: read_french(
-                  get(FRENCH + "F-F_Research_Data_Factors_CSV.zip"),
-                  {"Mkt-RF": "market_excess", "RF": "bill_return"})),
-              Source("fed_yields", H15, lambda since, get: read_h15(get(H15))),
-              Source("fed_credit_spread", EBP, lambda since, get: read_ebp(get(EBP))),
-              Source("fed_dollar_old", DOLLAR_OLD, lambda since, get: read_dollar(get(DOLLAR_OLD), "dollar_old")),
-              Source("fed_dollar_new", DOLLAR_NEW, lambda since, get: read_dollar(get(DOLLAR_NEW), "dollar_new")),
-              Source("eia_oil", OIL, lambda since, get: read_oil(get(OIL))),
-              Source("bls_prices_jobs", BLS, fetch_bls),
+              french("french_sectors", "12_Industry_Portfolios_CSV.zip", {s: f"sector_{s}" for s in SECTORS},
+                     "Average Value Weighted Returns -- Monthly"),
+              french("french_market", "F-F_Research_Data_Factors_CSV.zip", {"Mkt-RF": "market_excess", "RF": "bill_return"}),
+              french("french_sectors_daily", "12_Industry_Portfolios_daily_CSV.zip", {s: f"daily12_{s}" for s in SECTORS},
+                     "Average Value Weighted Returns -- Daily", daily=True),
+              french("french_industries_daily", "49_Industry_Portfolios_daily_CSV.zip", {i: f"daily49_{i}" for i in INDUSTRIES},
+                     "Average Value Weighted Returns -- Daily", daily=True),
+              french("french_market_daily", "F-F_Research_Data_Factors_daily_CSV.zip",
+                     {"Mkt-RF": "daily_market_excess", "RF": "daily_bill_return"}, daily=True),
+              Source("fed_yields", ("yield_1y", "yield_10y"), lambda since, get: read_h15(get(H15))),
+              Source("fed_credit_spread", ("credit_spread",), lambda since, get: read_ebp(get(EBP))),
+              Source("fed_dollar_old", ("dollar_old",), lambda since, get: read_dollar(get(DOLLAR_OLD), "dollar_old")),
+              Source("fed_dollar_new", ("dollar_new",), lambda since, get: read_dollar(get(DOLLAR_NEW), "dollar_new")),
+              Source("eia_oil", ("oil_wti",), lambda since, get: read_oil(get(OIL))),
+              Source("bls_prices_jobs", tuple(BLS_MAIN.values()), lambda since, get: fetch_bls(BLS_MAIN, 1948, since, get)),
+              Source("bls_layoffs_payrolls", tuple(BLS_JOBS.values()), lambda since, get: fetch_bls(BLS_JOBS, 2000, since, get)),
+              Source("census_new_businesses", ("new_business_all", "new_business_likely_to_hire"),
+                     lambda since, get: read_census(get(CENSUS))),
           ]
+          ALL_SERIES = [name for source in SOURCES for name in source.series]
 
 
           # ----- sector_signals/store.py -----
@@ -409,12 +452,13 @@ Resources:
           import pandas as pd
 
 
-          FIRST_SERIES = {"bls_prices_jobs": "cpi"}
+          # These sources can be asked for recent years only, once this series is in the store.
+          FIRST_SERIES = {"bls_prices_jobs": "cpi", "bls_layoffs_payrolls": "jobs_all"}
 
 
           def collect(store: Store, sources=SOURCES, get=download, now=None) -> dict:
               now = pd.Timestamp(now) if now is not None else pd.Timestamp.now("UTC").tz_localize(None)
-              summary = {"started": now.isoformat(timespec="seconds"), "sources": {}, "series": {}, "failed": {}}
+              summary = {"started": now.isoformat(timespec="seconds"), "sources": {}, "series": {}, "missing": {}, "failed": {}}
               for source in sources:
                   try:
                       since = None
@@ -426,6 +470,9 @@ Resources:
                           summary["series"][series_id] = {
                               **store.add(series_id, values, now), "through": f"{values.index[-1]:%Y-%m-%d}"}
                       summary["sources"][source.name] = list(fetched)
+                      missing = [i for i in source.series if i not in fetched]
+                      if missing:
+                          summary["missing"][source.name] = missing
                   except Exception as error:  # one broken source must not stop the others
                       summary["failed"][source.name] = f"{type(error).__name__}: {error}"
               store.log_run(summary)
@@ -440,6 +487,8 @@ Resources:
                   through = sorted({row["through"][:7] for row in rows})
                   lines[name] = (f"OK, through {' and '.join(through)}, {sum(r['new'] for r in rows):,} new values, "
                                  f"{sum(r['revised'] for r in rows):,} changed")
+                  if name in summary["missing"]:
+                      lines[name] = f"PARTLY, missing {', '.join(summary['missing'][name])}. The rest: {lines[name]}"
               for name, error in summary["failed"].items():
                   lines[name] = f"FAILED: {error}"
               total = len(summary["sources"]) + len(summary["failed"])
@@ -452,21 +501,17 @@ Resources:
           import os
 
 
-          SERIES = [f"sector_{s}" for s in SECTORS] + [
-              "market_excess", "bill_return", "yield_1y", "yield_10y", "credit_spread",
-              "dollar_old", "dollar_new", "oil_wti", "cpi", "unemployment"]
-
 
           def handler(event, context):
               store = Store(os.environ["STORE"])
               summary = collect(store)
               answer = plain_words(summary)
               if summary["sources"]:
-                  answer["data_file"] = f"{store.root}/{store.export(SERIES)}"
+                  answer["data_file"] = f"{store.root}/{store.export(ALL_SERIES)}"
               print(json.dumps(answer, indent=1))
               # A run you start by hand shows this answer on the page. A weekly run has nobody reading, so a failed
               # source ends it as an error, which is what sets off the optional e-mail. The good sources are saved.
-              if summary["failed"] and isinstance(event, dict) and event.get("weekly"):
+              if (summary["failed"] or summary["missing"]) and isinstance(event, dict) and event.get("weekly"):
                   raise RuntimeError(json.dumps(answer["sources"]))
               return answer
 
@@ -538,7 +583,7 @@ Resources:
           classification: parquet
           projection.enabled: "true"
           projection.series.type: enum
-          projection.series.values: "sector_NoDur,sector_Durbl,sector_Manuf,sector_Enrgy,sector_Chems,sector_BusEq,sector_Telcm,sector_Utils,sector_Shops,sector_Hlth,sector_Money,sector_Other,market_excess,bill_return,yield_1y,yield_10y,credit_spread,dollar_old,dollar_new,oil_wti,cpi,unemployment"
+          projection.series.values: "sector_NoDur,sector_Durbl,sector_Manuf,sector_Enrgy,sector_Chems,sector_BusEq,sector_Telcm,sector_Utils,sector_Shops,sector_Hlth,sector_Money,sector_Other,market_excess,bill_return,daily12_NoDur,daily12_Durbl,daily12_Manuf,daily12_Enrgy,daily12_Chems,daily12_BusEq,daily12_Telcm,daily12_Utils,daily12_Shops,daily12_Hlth,daily12_Money,daily12_Other,daily49_Agric,daily49_Food,daily49_Soda,daily49_Beer,daily49_Smoke,daily49_Toys,daily49_Fun,daily49_Books,daily49_Hshld,daily49_Clths,daily49_Hlth,daily49_MedEq,daily49_Drugs,daily49_Chems,daily49_Rubbr,daily49_Txtls,daily49_BldMt,daily49_Cnstr,daily49_Steel,daily49_FabPr,daily49_Mach,daily49_ElcEq,daily49_Autos,daily49_Aero,daily49_Ships,daily49_Guns,daily49_Gold,daily49_Mines,daily49_Coal,daily49_Oil,daily49_Util,daily49_Telcm,daily49_PerSv,daily49_BusSv,daily49_Hardw,daily49_Softw,daily49_Chips,daily49_LabEq,daily49_Paper,daily49_Boxes,daily49_Trans,daily49_Whlsl,daily49_Rtail,daily49_Meals,daily49_Banks,daily49_Insur,daily49_RlEst,daily49_Fin,daily49_Other,daily_market_excess,daily_bill_return,yield_1y,yield_10y,credit_spread,dollar_old,dollar_new,oil_wti,cpi,unemployment,layoffs_all,layoffs_information,layoffs_finance,layoffs_business_services,jobs_all,jobs_information,jobs_finance,jobs_business_services,jobs_computer_services,new_business_all,new_business_likely_to_hire"
           storage.location.template: !Sub "s3://${Data}/store/observations/series=${!series}/"
         PartitionKeys: [{Name: series, Type: string}]
         StorageDescriptor:
