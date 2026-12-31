@@ -18,6 +18,8 @@ market? This project collects free official data, keeps every version of it, and
 
 Research only. It gives no advice, connects to no brokerage and places no trades.
 
+Built with [Claude](https://claude.com/claude-code), Anthropic's AI assistant.
+
 **How it works:** Python collectors for 16 sources, an append-only store that records when each value was first seen (a folder or
 Amazon S3), regressions with corrections for overlap and for many tries, held-out years, luck checks on shuffled dates, and one
 CloudFormation file that runs the collector weekly on AWS for a few cents a month.
