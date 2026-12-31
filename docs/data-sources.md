@@ -25,10 +25,16 @@ source for yields before then, most likely the Treasury's own yearly files.
 | Daily views of AI pages on Wikipedia | [Wikimedia](https://doc.wikimedia.org/generated-data-platform/aqs/analytics-api/documentation/access-policy.html) | 2015, 2022 as loaded | No | Yes, [CC0](https://doc.wikimedia.org/generated-data-platform/aqs/analytics-api/documentation/access-policy.html) | Yes |
 | Daily share of US news stories about AI | [GDELT Project](https://blog.gdeltproject.org/gdelt-doc-2-0-api-debuts/) | 2017, 2022 as loaded | Rarely | Yes, any use with credit, as [others quote its terms](https://hyperresearch.ai/guides/gdelt-api) | Yes, cite the GDELT Project and link to it |
 
-**Two weak spots.** Wikimedia [asks](https://phabricator.wikimedia.org/T400119) automated readers to name a contact and may refuse
-those that don't. The AWS setup has an optional box for one. GDELT is often too busy to answer (HTTP 429), so the loader asks
-slowly for up to four minutes and reports what is still missing. Its own first notes say three months of history;
-[later guides](https://gdeltcloud.com/gdelt-api) say its daily counts go back to 2017. The first run will settle that.
+**Three weak spots, seen in the first live run.**
+
+- **Wikipedia** [allows](https://enterprise.wikimedia.com/wikimedia-api-rate-limits/) 10 requests a minute from a reader that names no
+  contact, shared with everyone on the same cloud address, and 200 from one that does. The loader needs 19, so it now goes slowly.
+- **EIA** answered 403. Since about December 18, 2026 its data service [refuses](https://github.com/koala73/worldmonitor/issues/12706) a bare
+  program name but accepts the same name with a web address. That report is about its other address, so for the oil page this is likely
+  and not proven.
+- **GDELT** is often too busy (HTTP 429). The loader asks slowly for up to seven minutes and reports what is still missing.
+
+The AWS setup has an optional **Contact** box, sent to the first two only.
 
 Google Trends was left out: it has no open download without an application, and it rescales its numbers on every request.
 

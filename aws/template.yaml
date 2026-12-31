@@ -11,10 +11,10 @@ Parameters:
     Default: ENABLED
     AllowedValues: [ENABLED, DISABLED]
     Description: Collects new data every Monday morning. DISABLED means only when you start it by hand.
-  WikipediaContact:
+  Contact:
     Type: String
     Default: ""
-    Description: Optional. Wikipedia asks automated readers for an email or web address and may refuse without one. Only Wikipedia is sent it.
+    Description: Optional. An email or web address sent only to Wikipedia and the EIA, which may refuse or slow a reader that names none.
   SqlTable:
     Type: String
     Default: "no"
@@ -95,7 +95,7 @@ Resources:
       Environment:
         Variables:
           STORE: !Sub "s3://${Data}/store"
-          WIKI_CONTACT: !Ref WikipediaContact
+          CONTACT: !Ref Contact
       Code:
         ZipFile: "@@CODE@@"
 
@@ -182,7 +182,7 @@ Resources:
 
 Outputs:
   FirstRun:
-    Description: Open this, press Test, and read which sources came in. It takes one to seven minutes.
+    Description: Open this, press Test, and read which sources came in. It takes one to thirteen minutes.
     Value: !Sub "https://${AWS::Region}.console.aws.amazon.com/lambda/home?region=${AWS::Region}#/functions/${Collector}?tab=testing"
   DataFile:
     Description: After a run, sector-signals-data.zip is here. Press Download.

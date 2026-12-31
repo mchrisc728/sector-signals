@@ -62,11 +62,11 @@ python -m sector_signals analyze --store data    # the same test on what you col
 ## What has and hasn't been checked
 
 - The first result uses packaged data that **stops in March 2017** and has no dollar index.
-- The downloads have **not yet run against the live sites**. The computer this was built on blocks them. Each reader is
-  tested on a small file in the source's layout; the Fed yields sample copies the live file's first rows, and the
-  others follow the published layout as I understand it. If one is wrong, that source is reported as failed and
-  the rest are still saved.
-- The AWS setup is one file, `dist/sector-signals.yaml`. See `aws/README.md`: about 2 to 5 cents a month, up to 15 with a failure e-mail.
+- The **first live run** was on December 30, 2026. Ten sources came in complete. Two came in partly: pay shares lacked publishing
+  and software (wrong industry codes here, since fixed), and the news archive answered one question of four. Oil was refused and
+  Wikipedia said too many requests. The changes for all four are tested on made-up answers, not yet on the live sites.
+- October 2025 consumer prices and unemployment are missing for good: the US government shutdown stopped their collection.
+- The AWS setup is one file, `dist/sector-signals.yaml`. See `aws/README.md`: about 2 to 7 cents a month, up to 17 with a failure e-mail.
 
 ## How the test stays honest
 

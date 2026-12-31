@@ -64,7 +64,10 @@ def splice(old: pd.Series, new: pd.Series) -> pd.Series:
 
 
 def from_store(store: Store, when=None) -> Dataset:
-    get = lambda name: monthly(store.as_of(name, when))
+    """An indicator whose source has given nothing yet is left out, and the rest still run."""
+    def get(name):
+        s = store.as_of(name, when)
+        return monthly(s) if len(s) else pd.Series(dtype=float, index=pd.DatetimeIndex([], freq="ME"))
     sectors = pd.DataFrame({s: get(f"sector_{s}") for s in SECTORS})
     market = get("market_excess") + get("bill_return")
     short, long = get("yield_1y"), get("yield_10y")
@@ -79,7 +82,7 @@ def from_store(store: Store, when=None) -> Dataset:
         "dollar": known(pct_12m(splice(get("dollar_old"), get("dollar_new"))), 1),
         "market": known(past_market(market), 0),
     })
-    return Dataset(sectors, market, indicators.reindex(market.index), "collected store")
+    return Dataset(sectors, market, indicators.reindex(market.index).dropna(axis=1, how="all"), "collected store")
 
 
 def from_packages() -> Dataset:

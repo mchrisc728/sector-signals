@@ -117,6 +117,7 @@ def web(url, body=None):
 def no_waiting(monkeypatch):
     """The news archive is asked slowly on purpose. Tests skip the waits."""
     monkeypatch.setattr(src, "NEWS_PAUSE", 0)
+    monkeypatch.setattr(src, "WIKI_PAUSE", 0)
 
 
 def test_every_source_is_read(tmp_path):
@@ -214,39 +215,124 @@ def test_the_same_code_works_on_s3():
         assert "store/observations/series=yield_10y/data.parquet" in keys
 
 
-def test_a_busy_news_archive_is_asked_again_and_a_partial_answer_is_kept():
-    now, waits, asked = [0.0], [], []
+class Clock:
+    """Time that only moves when something waits, and ten seconds for each question."""
+    def __init__(self):
+        self.now, self.waits = 0.0, []
 
-    def wait(seconds):
-        waits.append(seconds)
-        now[0] += 10
+    def wait(self, seconds):
+        self.waits.append(seconds)
+        self.now += max(seconds, 10)
+
+    def __call__(self):
+        return self.now
+
+
+BUSY = b"Please limit requests to one every 5 seconds."
+
+
+def test_one_stuck_question_does_not_use_up_the_time_of_the_others():
+    clock, asked = Clock(), []
 
     def busy(url):
         asked.append(url)
         if len(asked) == 1:
             raise urllib.error.HTTPError(url, 429, "Too Many Requests", None, None)
-        if "nasdaq" in url:
-            return b"Please limit requests to one every 5 seconds."
+        return BUSY if "nasdaq" in url else attention_reply(url)
+    out = src.fetch_news(busy, None, clock.wait, clock)
+    assert set(out) == {"ai_news_stories", "news_all", "ai_news_fear", "ai_news_launch"}
+    assert out.why.startswith("ai_news_market: ValueError") and "Please limit requests" in out.why
+    assert clock.now <= src.NEWS_LIMIT + 60
+    clock = Clock()
+    with pytest.raises(ValueError, match="nothing came in. .* Please limit requests"):
+        src.fetch_news(lambda url: BUSY, None, clock.wait, clock)
+    assert clock.now <= src.NEWS_LIMIT + 60
+
+
+def test_wikipedia_is_asked_at_the_pace_it_allows(monkeypatch):
+    monkeypatch.setattr(src, "WIKI_PAUSE", 7)
+    clock, times = Clock(), []
+
+    def limited(url):
+        times.append(clock.now)
+        if len(times) == 3:
+            raise urllib.error.HTTPError(url, 429, "Too Many Requests", {"Retry-After": "40"}, None)
         return attention_reply(url)
-    out = src.fetch_news(busy, wait, lambda: now[0])
-    assert list(out) == ["ai_news_stories", "news_all", "ai_news_fear"]     # stuck on the third until time ran out
-    assert now[0] >= src.NEWS_LIMIT
-    now[0] = 0
-    with pytest.raises(ValueError, match="no answer after .* Please limit requests"):
-        src.fetch_news(lambda url: b"Please limit requests to one every 5 seconds.", wait, lambda: now[0])
+    out = src.fetch_views(limited, None, clock.wait, clock)
+    assert set(out) == set(src.WIKI_PAGES) and out.why == "" and 40 in clock.waits
+    assert out["ai_reads_topic"].tolist() == [30, 30]              # the refused page was asked again, not skipped
+    monkeypatch.setenv("CONTACT", "https://example.com")
+    clock = Clock()
+    src.fetch_views(attention_reply, None, clock.wait, clock)
+    assert set(clock.waits) == {src.WIKI_PAUSE_KNOWN}
 
 
-def test_the_contact_goes_to_wikipedia_alone(monkeypatch):
+def test_a_page_group_is_never_kept_half_full():
+    clock = Clock()
+
+    def stuck(url):
+        if "Anthropic" in url:
+            raise urllib.error.HTTPError(url, 429, "Too Many Requests", {}, None)
+        return attention_reply(url)
+    out = src.fetch_views(stuck, None, clock.wait, clock)
+    assert set(out) == {"ai_reads_topic", "ai_reads_products"} and "429" in out.why
+
+
+def test_a_second_press_fills_only_the_gaps(tmp_path, monkeypatch):
+    """The first live run's own pattern: Wikipedia and oil refused, and one news question of four answered."""
+    today = pd.Timestamp.now("UTC").tz_localize(None).normalize()
+    asked, first = [], [True]
+
+    def site(url, body=None):
+        if url.startswith((src.WIKI, src.GDELT)):
+            asked.append(url)
+            if first[0] and (url.startswith(src.WIKI) or "OR+layoffs" in url or "%28" in url.split("query=")[-1][3:].split("sourcecountry")[0][3:]):
+                raise urllib.error.HTTPError(url, 429, "Too Many Requests", {}, None)
+            return attention_reply(url).replace(b"20221201", f"{today - pd.Timedelta(days=2):%Y%m%d}".encode())
+        if url == src.OIL and first[0]:
+            raise urllib.error.HTTPError(url, 403, "Forbidden", {}, None)
+        return web(url, body)
+    monkeypatch.setattr(src, "WIKI_LIMIT", 0.05)
+    monkeypatch.setattr(src, "NEWS_LIMIT", 0.4)
+    monkeypatch.setattr(src.time, "sleep", lambda s: None)
+    store = Store(tmp_path)
+    from sector_signals.collect import plain_words
+    one = plain_words(collect(store, get=site))["sources"]
+    assert one["eia_oil"] == "FAILED: HTTPError: HTTP Error 403: Forbidden" and one["wikipedia_ai_views"].startswith("FAILED: ValueError: nothing came in")
+    assert one["gdelt_ai_news"].startswith("PARTLY, missing ai_news_fear") and "429" in one["gdelt_ai_news"]
+    monkeypatch.setattr(src, "WIKI_LIMIT", 60)
+    monkeypatch.setattr(src, "NEWS_LIMIT", 60)
+    first[0] = False
+    asked.clear()
+    two = collect(store, get=site)
+    assert two["failed"] == two["missing"] == {} and two["kept"] == {"gdelt_ai_news": ["ai_news_stories"]}
+    assert sum(u.startswith(src.GDELT) for u in asked) == 3        # not the one already held
+    asked.clear()
+    three = collect(store, get=site)
+    assert not asked and three["missing"] == {}
+    assert plain_words(three)["sources"]["wikipedia_ai_views"] == "OK, already up to date"
+
+
+def test_the_contact_goes_only_to_the_two_sites_that_ask(monkeypatch):
     sent = {}
 
     def urlopen(request, timeout):
-        sent[request.full_url] = request.get_header("User-agent")
+        sent[request.full_url] = (request.get_header("User-agent"), request.get_header("Content-type"))
         return io.BytesIO(b"")
     monkeypatch.setattr("urllib.request.urlopen", urlopen)
-    monkeypatch.setenv("WIKI_CONTACT", "someone@example.com")
-    src.download(src.WIKI + "ChatGPT")
-    src.download(src.OIL)
-    assert "someone@example.com" in sent[src.WIKI + "ChatGPT"] and "example" not in sent[src.OIL]
+    urls = [src.WIKI + "ChatGPT", src.OIL, src.H15, src.EBP, src.CENSUS, src.PAYROLL, src.FRENCH + "x.zip", src.GDELT]
+    for given, shown in (("someone@example.com", "(someone@example.com)"), ("https://example.com", "(+https://example.com)")):
+        monkeypatch.setenv("CONTACT", given)
+        for url in urls:
+            src.download(url)
+        src.download(src.BLS, {})
+        assert [u for u in sent if "example" in sent[u][0]] == urls[:2]
+        assert shown in sent[src.OIL][0] and sent[src.OIL][1] is None and sent[src.BLS][1] == "application/json"
+
+
+def test_the_2022_payroll_file_uses_the_older_industry_codes():
+    codes = {c for group in src.PAYROLL_CODES.values() for c in group}
+    assert {"5111", "5112"} <= codes and not {"5131", "5132"} & codes
 
 
 ROOT = Path(__file__).parents[1]
@@ -279,7 +365,7 @@ def built_job(folder):
     spec = importlib.util.spec_from_file_location("index", folder / "index.py")
     module = sys.modules["index"] = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    module.NEWS_PAUSE = 0
+    module.NEWS_PAUSE = module.WIKI_PAUSE = 0
     return module
 
 

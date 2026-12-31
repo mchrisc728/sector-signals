@@ -8,13 +8,13 @@ failure e-mail and a table for SQL queries. The sector returns may not be passed
 
 ## Cost
 
-About **2 to 5 cents a month**, or up to 15 cents with the optional failure e-mail, at US East prices seen on December 30, 2026.
+About **2 to 7 cents a month**, or up to 17 cents with the optional failure e-mail, at US East prices seen on December 30, 2026.
 
 | Part | Assumption | A month |
 |---|---|---|
 | [S3 storage](https://builder.aws.com/content/3MsnWYkMSmEeop3AwJy5hOA2mPE/amazon-s-decoded-the-five-prices-behind-one-bucket) | Up to 0.5 GB with old copies, $0.023 a GB | $0.01 |
 | S3 requests | About 100 writes and 200 reads | under $0.01 |
-| [Lambda](https://aws.amazon.com/lambda/pricing/) | 4.3 runs of 2 to 7 minutes at 1 GB, before the free tier | $0.01 to $0.03 |
+| [Lambda](https://aws.amazon.com/lambda/pricing/) | 4.3 runs of 2 to 13 minutes at 1 GB, before the free tier | $0.01 to $0.05 |
 | [Weekly start](https://aws.amazon.com/eventbridge/pricing) | About 4 | under $0.01 |
 | [Logs](https://aws.amazon.com/cloudwatch/pricing/) | Inside 5 GB free | $0 |
 | [Alarm](https://aws.amazon.com/cloudwatch/pricing/) | One, if not covered by the 10 free ones | $0.10 |
@@ -32,13 +32,14 @@ The assumptions are guesses until it has run once. Set an AWS budget alert anywa
 ## First run
 
 1. When the stack says `CREATE_COMPLETE`, open its **Outputs** tab and the **FirstRun** link.
-2. Press **Test**. Any test event will do. It takes one to seven minutes, because the
-   news archive has to be asked slowly.
+2. Press **Test**. Any test event will do. It takes one to thirteen minutes, because
+   Wikipedia and the news archive have to be asked slowly.
 3. The answer lists all 16 sources, each with "OK, through 2026-10" or "FAILED" and the reason. Good sources are saved even
    when another fails, and pressing Test again is safe.
 
-If `wikipedia_ai_views` says 403, Wikipedia wants a contact: update the stack and fill in **WikipediaContact** with an email or web
-address of your choice. If `gdelt_ai_news` is missing some, press Test again later.
+If `eia_oil` says 403 or `wikipedia_ai_views` says 429, those sites want to know who is asking. Update the stack and fill in
+**Contact** with an email or web address of your choice. It goes to those two sites and nowhere else. Pressing Test again asks
+only for what is missing from Wikipedia and the news archive.
 
 A run started by hand shows as succeeded even if a source failed, so read the list. A weekly run with a failed source
 ends as an error.

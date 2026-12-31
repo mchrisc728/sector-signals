@@ -199,6 +199,25 @@ def test_recent_data_fills_the_two_gaps_and_nothing_else():
     assert both.corr().iloc[0, 1] > 0.95
 
 
+def test_the_first_live_run_can_be_analyzed_without_oil(tmp_path, monkeypatch):
+    """Oil never came in, and October 2025 prices and unemployment were never published."""
+    store = filled_store(tmp_path / "full")
+    part = Store(tmp_path / "part")
+    for folder in (tmp_path / "full/observations").iterdir():
+        name = folder.name.split("=")[1]
+        if name != "oil_wti":
+            s = store.as_of(name)
+            part.add(name, s.drop(pd.Timestamp("2025-10-31")) if name in ("cpi", "unemployment") else s)
+    data = from_store(part)
+    assert "oil" not in data.indicators and len(data.indicators.columns) == 7
+    assert analysis.run(data, Plan(holdout="2017-04"), luck_draws=2)["pairs"] == 84
+    plan = analysis.recent_plan(data, 36, 1)
+    pairs = analysis.rolling_pairs(data, plan)
+    assert len(pairs) == 84
+    months = pairs.groupby("indicator")["months"].first()
+    assert months["inflation"] == months["jobs"] == months["curve"] - 1   # only the month with no reading is lost
+
+
 def test_the_page_shows_both_tests_and_the_saved_page_is_current():
     import json
     from pathlib import Path

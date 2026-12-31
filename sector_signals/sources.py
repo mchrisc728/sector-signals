@@ -48,12 +48,13 @@ DAILY_START = pd.Timestamp("2015-01-01")  # enough for a quiet year before every
 CENSUS = "https://www.census.gov/econ/bfs/csv/bfs_monthly.csv"
 PAYROLL = "https://www2.census.gov/programs-surveys/susb/tables/2022/us_state_naics_detailedsizes_2022.txt"
 # French industry -> the Census industries closest to it. French groups go by older codes, so this is approximate.
+# The 2022 file still uses the 2017 codes, where publishers are 5111 and software is 5112.
 # Industries with no fair match (gold, coal, guns and so on) are left out.
 PAYROLL_CODES = {
-    "Food": ["311"], "Books": ["5131"], "Clths": ["315"], "Hlth": ["62"], "MedEq": ["3391"], "Drugs": ["3254"],
+    "Food": ["311"], "Books": ["5111"], "Clths": ["315"], "Hlth": ["62"], "MedEq": ["3391"], "Drugs": ["3254"],
     "Cnstr": ["23"], "Steel": ["331"], "Mach": ["333"], "Autos": ["3361", "3362", "3363"], "Aero": ["3364"],
     "Oil": ["211", "324"], "Util": ["22"], "Telcm": ["517"], "PerSv": ["61", "81"], "BusSv": ["5411", "5412", "5416", "5418", "561"],
-    "Hardw": ["3341"], "Softw": ["5132", "5415"], "Chips": ["3344"], "Paper": ["322"], "Trans": ["48-49"], "Whlsl": ["42"],
+    "Hardw": ["3341"], "Softw": ["5112", "5415"], "Chips": ["3344"], "Paper": ["322"], "Trans": ["48-49"], "Whlsl": ["42"],
     "Rtail": ["44-45"], "Meals": ["72"], "Banks": ["522"], "Insur": ["524"], "Fin": ["523"],
 }
 BLS_MAIN = {"CUUR0000SA0": "cpi", "LNU04000000": "unemployment"}
@@ -85,18 +86,32 @@ NEWS_THEMES = {
     "ai_news_market": '(stocks OR nasdaq OR selloff OR "wall street" OR "share price")',
     "ai_news_launch": '(unveils OR unveiled OR launches OR launched OR "new model")',
 }
-NEWS_PAUSE, NEWS_LIMIT = 7, 240  # seconds. GDELT asks for at most one request every five.
+NEWS_PAUSE, NEWS_LIMIT = 7, 420  # seconds. GDELT asks for at most one request every five.
+# Wikipedia allows 10 requests a minute from a reader that names no contact and 200 from one that does.
+WIKI_PAUSE, WIKI_PAUSE_KNOWN, WIKI_LIMIT = 7, 0.5, 240
+ASKS_WHO = (WIKI, "https://www.eia.gov/")  # may refuse an automated reader that names no contact. Only these are sent it.
+RECENT = timedelta(days=5)  # a slow series this fresh isn't asked for again, so a second press fills the gaps
 MONTHS = {m: i for i, m in enumerate(
     "JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC".split(), 1)}
+
+
+def contact() -> str:
+    return os.environ.get("CONTACT", "").strip()
+
+
+class Answer(dict):
+    """What a slow source gave, why the rest is missing, and what was fresh enough to leave alone."""
+    why = ""
+    fresh: tuple = ()
 
 
 def download(url: str, body: dict | None = None) -> bytes:
     data = json.dumps(body).encode() if body is not None else None
     agent = "sector-signals/1.0"
-    contact = os.environ.get("WIKI_CONTACT", "").strip()
-    if contact and url.startswith(WIKI):  # Wikipedia asks automated readers for a contact. Nobody else is sent it.
-        agent += f" ({contact})"
-    request = urllib.request.Request(url, data=data, headers={"User-Agent": agent, "Content-Type": "application/json"})
+    if contact() and url.startswith(ASKS_WHO):
+        agent += f" ({'+' if contact().startswith('http') else ''}{contact()})"  # the usual way to write a web address
+    headers = {"User-Agent": agent, **({"Content-Type": "application/json"} if body is not None else {})}
+    request = urllib.request.Request(url, data=data, headers=headers)
     with urllib.request.urlopen(request, timeout=60) as response:
         return response.read()
 
@@ -252,42 +267,72 @@ def read_news(raw: bytes) -> tuple[pd.Series, pd.Series]:
 
 # ---------- fetchers ----------
 
-def fetch_views(get=download) -> dict[str, pd.Series]:
-    """Daily views by people, for each group of Wikipedia pages. Days before a page existed count as none."""
+def in_order(names, known: dict | None) -> tuple[list[str], tuple]:
+    """The series to ask for, never-collected ones first, and the ones that are fresh already."""
+    known = known or {}
+    fresh = tuple(n for n in names if n in known and known[n] >= date.today() - RECENT)
+    return sorted((n for n in names if n not in fresh), key=lambda n: known.get(n, date.min)), fresh
+
+
+def fetch_views(get=download, known=None, wait=time.sleep, clock=time.monotonic) -> Answer:
+    """Daily views by people, for each group of Wikipedia pages. Days before a page existed count as none.
+
+    A group is kept only when every page in it answered, so a total never quietly leaves one out."""
     span = f"/daily/{ATTENTION_START:%Y%m%d}/{date.today() - timedelta(days=2):%Y%m%d}"
-    out = {}
-    for name, pages in WIKI_PAGES.items():
-        found = []
-        for page in pages:
+    out, stop = Answer(), clock() + WIKI_LIMIT
+    names, out.fresh = in_order(WIKI_PAGES, known)
+    for name in names:
+        found, waiting = [], list(WIKI_PAGES[name])
+        while waiting and clock() < stop:
             try:
-                found.append(read_views(get(WIKI + urllib.parse.quote(page, safe="") + span)))
+                found.append(read_views(get(WIKI + urllib.parse.quote(waiting[0], safe="") + span)))
             except urllib.error.HTTPError as error:
+                if error.code in (429, 503):
+                    out.why = str(error)
+                    asked = (error.headers or {}).get("Retry-After", "")
+                    wait(min(max(int(asked) if asked.isdigit() else 20, 5), 65))
+                    continue
                 if error.code != 404:  # 404 means no views under that name
-                    raise
-        if found:
+                    out.why = str(error)
+                    break
+            waiting.pop(0)
+            wait(WIKI_PAUSE_KNOWN if contact() else WIKI_PAUSE)
+        if not waiting and found:
             out[name] = pd.concat(found, axis=1).sum(axis=1)
-    return out
+    return finished(out, names)
 
 
-def fetch_news(get=download, wait=time.sleep, clock=time.monotonic) -> dict[str, pd.Series]:
+def fetch_news(get=download, known=None, wait=time.sleep, clock=time.monotonic) -> Answer:
     """Daily story counts. The archive often says it is busy, so each question is asked again, more slowly each time.
 
     What is still unanswered after NEWS_LIMIT seconds is left for the next run and reported as missing."""
     span = {"mode": "timelinevolraw", "format": "json", "STARTDATETIME": f"{ATTENTION_START:%Y%m%d}000000",
             "ENDDATETIME": f"{date.today() - timedelta(days=1):%Y%m%d}235959"}
-    out, refused, problem, stop = {}, 0, None, clock() + NEWS_LIMIT
-    for name, theme in NEWS_THEMES.items():
-        query = " ".join(x for x in (AI_WORDS, theme, "sourcecountry:US") if x)
-        while name not in out and clock() < stop:
+    out, refused, stop = Answer(), 0, clock() + NEWS_LIMIT
+    names, out.fresh = in_order(NEWS_THEMES, known)
+    share = NEWS_LIMIT / max(len(names), 1)
+    for turn, name in enumerate(names, 1):
+        query = " ".join(x for x in (AI_WORDS, NEWS_THEMES[name], "sourcecountry:US") if x)
+        until = stop - share * (len(names) - turn)      # one stuck question can't use up the others' time
+        while name not in out and clock() < until:
             try:
                 out[name], watched = read_news(get(GDELT + urllib.parse.urlencode({"query": query, **span})))
                 out.setdefault("news_all", watched)
                 wait(NEWS_PAUSE)
-            except (OSError, ValueError) as error:  # OSError covers refusals and time-outs
-                refused, problem = refused + 1, error
+            except (OSError, ValueError) as error:      # OSError covers refusals and time-outs
+                refused += 1
+                out.why = f"{name}: {type(error).__name__}: {error}"
                 wait(NEWS_PAUSE * min(refused + 1, 5))
-    if not out:
-        raise ValueError(f"no answer after {refused} tries. Last: {type(problem).__name__}: {problem}")
+    if "news_all" not in out and len(out.fresh):
+        out.fresh += ("news_all",)
+    return finished(out, names)
+
+
+def finished(out: Answer, names: list[str]) -> Answer:
+    if names and not out:
+        raise ValueError(f"nothing came in. Last answer: {out.why or 'none'}")
+    if all(n in out for n in names):
+        out.why = ""
     return out
 
 
@@ -308,6 +353,7 @@ class Source:
     name: str
     series: tuple[str, ...]  # what it should give; anything missing is reported
     fetch: Callable  # (since, get) -> {series_id: Series}
+    slow: bool = False  # asked only for what is missing or old; `since` is then the last day of each series held
 
 
 def french(name: str, file: str, columns: dict[str, str], section: str | None = None, daily: bool = False) -> Source:
@@ -336,7 +382,7 @@ SOURCES = [
            lambda since, get: read_census(get(CENSUS))),
     Source("census_payroll_2022", tuple(f"payroll_share_{i}" for i in PAYROLL_CODES),
            lambda since, get: read_payroll(get(PAYROLL))),
-    Source("wikipedia_ai_views", tuple(WIKI_PAGES), lambda since, get: fetch_views(get)),
-    Source("gdelt_ai_news", ("ai_news_stories", "news_all", *list(NEWS_THEMES)[1:]), lambda since, get: fetch_news(get)),  # slowest, so last
+    Source("wikipedia_ai_views", tuple(WIKI_PAGES), lambda since, get: fetch_views(get, since), slow=True),
+    Source("gdelt_ai_news", ("ai_news_stories", "news_all", *list(NEWS_THEMES)[1:]), lambda since, get: fetch_news(get, since), slow=True),  # slowest, so last
 ]
 ALL_SERIES = [name for source in SOURCES for name in source.series]

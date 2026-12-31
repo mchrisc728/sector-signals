@@ -245,10 +245,11 @@ def tests_start(data: Dataset, plan: Plan):
 
 
 # ---------- the second test: 2008 forward, short windows ----------
-# Matt asked for this on December 30, 2026, after seeing the first result. The main setting
+# Added on December 30, 2026, after the first result. The main setting
 # (fit on 36 months, look 1 month ahead) was fixed before this test was run.
 RECENT_START = "2008-01"
 RECENT_MAIN = (36, 1)
+GAPS = 2   # months an indicator may lack inside a window. The US published no October 2025 prices or unemployment.
 RECENT_GRID = [(24, 1), (36, 1), (60, 1), (24, 3), (36, 3), (60, 3)]
 
 
@@ -256,7 +257,7 @@ def recent_plan(data: Dataset, window: int, ahead_months: int) -> Plan:
     # The first forecast needs a full window of months whose outcomes are already known.
     first = pd.Timestamp(RECENT_START) + pd.offsets.MonthEnd(window + ahead_months)
     return Plan(horizon=ahead_months, fit_start=RECENT_START, holdout=str(first.to_period("M")),
-                min_months=window, window=window)
+                min_months=window - GAPS, window=window)
 
 
 def rolling_pairs(data: Dataset, plan: Plan) -> pd.DataFrame:
