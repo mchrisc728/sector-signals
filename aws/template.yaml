@@ -1,28 +1,30 @@
 AWSTemplateFormatVersion: "2010-09-09"
-Description: Collects market and economic history into a private S3 bucket. Read aws/README.md first.
+Description: Sector signals. Collects free market and economic history into a private S3 bucket once a week.
 
 Parameters:
-  ScheduleState:
-    Type: String
-    Default: DISABLED
-    AllowedValues: [DISABLED, ENABLED]
-    Description: The weekly run stays off until this is ENABLED.
   AlertEmail:
     Type: String
     Default: ""
-    Description: Optional. Gets a mail when a run fails.
-  PandasLayer:
-    Type: AWS::SSM::Parameter::Value<String>
-    Default: /aws/service/aws-sdk-pandas/3.19.0/py3.13/x86_64/layer-arn
-    Description: AWS's own pandas layer, looked up by name.
+    Description: Optional. Gets a mail when a weekly run fails. Adds up to 10 cents a month. Leave blank for none.
+  WeeklyRun:
+    Type: String
+    Default: ENABLED
+    AllowedValues: [ENABLED, DISABLED]
+    Description: Collects new data every Monday morning. DISABLED means only when you start it by hand.
+  SqlTable:
+    Type: String
+    Default: "no"
+    AllowedValues: ["no", "yes"]
+    Description: Adds a table so Athena can query the data with SQL. Not needed for the analysis.
 
 Conditions:
   HasEmail: !Not [!Equals [!Ref AlertEmail, ""]]
+  HasTable: !Equals [!Ref SqlTable, "yes"]
 
 Resources:
   Data:
     Type: AWS::S3::Bucket
-    DeletionPolicy: Retain
+    DeletionPolicy: RetainExceptOnCreate  # kept if the stack is deleted, cleaned up if creating it fails
     UpdateReplacePolicy: Retain
     Properties:
       VersioningConfiguration: {Status: Enabled}
@@ -80,40 +82,41 @@ Resources:
       FunctionName: !Sub "${AWS::StackName}-collect"
       Runtime: python3.13
       Architectures: [x86_64]
-      Handler: handler.handler
-      Code: ../build/collector  # `aws cloudformation package` uploads this folder
-      Layers: [!Ref PandasLayer]
+      Handler: index.handler
+      # AWS's own pandas layer, version 3.19.0.
+      Layers: [!Sub "arn:aws:lambda:${AWS::Region}:336392948345:layer:AWSSDKPandas-Python313:18"]
       Role: !GetAtt CollectorRole.Arn
       MemorySize: 1024
       Timeout: 600
       Environment:
         Variables: {STORE: !Sub "s3://${Data}/store"}
+      Code:
+        ZipFile: "@@CODE@@"
 
-  ScheduleRole:
-    Type: AWS::IAM::Role
+  # A failed weekly run waits for the next week instead of being tried again at once.
+  NoRetry:
+    Type: AWS::Lambda::EventInvokeConfig
     Properties:
-      AssumeRolePolicyDocument:
-        Version: "2012-10-17"
-        Statement:
-          - {Effect: Allow, Principal: {Service: scheduler.amazonaws.com}, Action: "sts:AssumeRole"}
-      Policies:
-        - PolicyName: start-collector
-          PolicyDocument:
-            Version: "2012-10-17"
-            Statement:
-              - {Effect: Allow, Action: "lambda:InvokeFunction", Resource: !GetAtt Collector.Arn}
+      FunctionName: !Ref Collector
+      Qualifier: $LATEST
+      MaximumRetryAttempts: 0
 
   Weekly:
-    Type: AWS::Scheduler::Schedule
+    Type: AWS::Events::Rule
     Properties:
-      ScheduleExpression: cron(0 7 ? * MON *)
-      ScheduleExpressionTimezone: America/New_York
-      State: !Ref ScheduleState
-      FlexibleTimeWindow: {Mode: "OFF"}
-      Target:
-        Arn: !GetAtt Collector.Arn
-        RoleArn: !GetAtt ScheduleRole.Arn
-        RetryPolicy: {MaximumRetryAttempts: 0}
+      Description: Monday at 12:00 UTC, which is 7 AM in New York in winter and 8 AM in summer.
+      ScheduleExpression: cron(0 12 ? * MON *)
+      State: !Ref WeeklyRun
+      Targets:
+        - {Id: collect, Arn: !GetAtt Collector.Arn, Input: '{"weekly": true}'}
+
+  WeeklyMayRun:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref Collector
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt Weekly.Arn
 
   Alerts:
     Type: AWS::SNS::Topic
@@ -140,12 +143,14 @@ Resources:
 
   Catalog:
     Type: AWS::Glue::Database
+    Condition: HasTable
     Properties:
       CatalogId: !Ref AWS::AccountId
       DatabaseInput: {Name: sector_signals}
 
   Observations:
     Type: AWS::Glue::Table
+    Condition: HasTable
     Properties:
       CatalogId: !Ref AWS::AccountId
       DatabaseName: !Ref Catalog
@@ -170,5 +175,11 @@ Resources:
             - {Name: first_seen, Type: timestamp}
 
 Outputs:
-  Bucket: {Value: !Ref Data}
-  Function: {Value: !Ref Collector}
+  FirstRun:
+    Description: Open this, press Test, and read which sources came in. It takes a minute or two.
+    Value: !Sub "https://${AWS::Region}.console.aws.amazon.com/lambda/home?region=${AWS::Region}#/functions/${Collector}?tab=testing"
+  DataFile:
+    Description: After a run, sector-signals-data.zip is here. Press Download.
+    Value: !Sub "https://${AWS::Region}.console.aws.amazon.com/s3/buckets/${Data}?region=${AWS::Region}&prefix=store/export/"
+  Bucket:
+    Value: !Ref Data

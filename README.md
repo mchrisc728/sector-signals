@@ -53,7 +53,7 @@ python -m sector_signals analyze --store data    # the same test on what you col
   tested on a small file in the source's layout; the Fed yields sample copies the live file's first rows, and the
   others follow the published layout as I understand it. If one is wrong, that source is reported as failed and
   the rest are still saved.
-- Nothing is on AWS yet. See `aws/README.md`: about 12 cents a month, deployed only when you choose.
+- The AWS setup is one file, `dist/sector-signals.yaml`. See `aws/README.md`: about 2 cents a month, up to 12 with a failure e-mail.
 
 ## How the test stays honest
 
@@ -89,4 +89,4 @@ results page shows test statistics only. `data/` is ignored by git.
 | `sector_signals/store.py` | append-only store, on a folder or S3 |
 | `sector_signals/features.py` | turns series into indicators with publication delays |
 | `sector_signals/analysis.py` | regressions, corrections, forecasts, trading test |
-| `aws/` | the AWS setup as code |
+| `aws/`, `dist/` | the AWS setup, and the one file built from it |

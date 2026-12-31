@@ -1,7 +1,9 @@
 """Reading each source's file, and adding to the store without duplicates."""
+import importlib.util
 import io
 import json
 import re
+import sys
 import zipfile
 from pathlib import Path
 
@@ -92,7 +94,7 @@ def test_second_run_adds_nothing(tmp_path):
     collect(store, get=web, now="2026-12-01")
     before = store.read_bytes("observations/series=cpi/data.parquet")
     again = collect(store, get=web, now="2026-12-08")
-    assert all(n == {"new": 0, "revised": 0} for n in again["series"].values())
+    assert all((n["new"], n["revised"]) == (0, 0) for n in again["series"].values())
     assert store.read_bytes("observations/series=cpi/data.parquet") == before
     assert len(list(Path(tmp_path, "runs").iterdir())) == 2
 
@@ -150,15 +152,86 @@ def test_the_same_code_works_on_s3():
         assert "store/observations/series=yield_10y/data.parquet" in keys
 
 
-def test_the_aws_table_lists_every_series(tmp_path):
+ROOT = Path(__file__).parents[1]
+BUILT = ROOT / "dist/sector-signals.yaml"
+
+
+def test_the_exported_file_carries_everything_and_loads_twice_safely(tmp_path):
+    day = pd.DatetimeIndex(["2026-01-31", "2026-02-28"])
+    here, there = Store(tmp_path / "a"), Store(tmp_path / "b")
+    here.add("x", pd.Series([0.1 + 0.2, 2.0], day), "2026-03-01")
+    here.add("x", pd.Series([0.1 + 0.2, 2.5], day), "2026-04-01 10:30:00.123456")
+    here.add("y", pd.Series([7.0], day[:1]), "2026-04-01")
+    raw = here.read_bytes(here.export(["x", "y", "never_collected"]))
+    for _ in range(2):
+        assert there.load_export(raw) == {"x": 3, "y": 1}
+        assert list(there.as_of("x")) == [0.1 + 0.2, 2.5]
+        assert list(there.as_of("x", "2026-03-15")) == [0.1 + 0.2, 2.0]
+        assert len(there.history("x")) == 3
+
+
+def built_job(folder):
+    """The code exactly as it sits inside the one CloudFormation file, cut out the way AWS reads it."""
+    lines = BUILT.read_text().split("        ZipFile: |\n")[1].splitlines()
+    body = []
+    for line in lines:
+        if line.strip() and not line.startswith(" " * 10):
+            break
+        body.append(line[10:])
+    folder.joinpath("index.py").write_text("\n".join(body))
+    spec = importlib.util.spec_from_file_location("index", folder / "index.py")
+    module = sys.modules["index"] = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_the_built_file_is_current():
+    import runpy
+    assert runpy.run_path(str(ROOT / "aws/build.py"))["template"]() == BUILT.read_text()
+
+
+def test_the_built_job_runs_from_first_start_to_data_file(monkeypatch, tmp_path):
+    boto3, moto = pytest.importorskip("boto3"), pytest.importorskip("moto")
+    broken = set()
+
+    class Reply(io.BytesIO):
+        pass
+
+    def urlopen(request, timeout):
+        if request.full_url in broken:
+            raise TimeoutError("no answer")
+        return Reply(web(request.full_url, json.loads(request.data) if request.data else None))
+
+    monkeypatch.setattr("urllib.request.urlopen", urlopen)
+    for name, value in {"AWS_ACCESS_KEY_ID": "x", "AWS_SECRET_ACCESS_KEY": "x", "AWS_DEFAULT_REGION": "us-east-2",
+                        "STORE": "s3://test-bucket/store"}.items():
+        monkeypatch.setenv(name, value)
+    with moto.mock_aws():
+        s3 = boto3.client("s3")
+        s3.create_bucket(Bucket="test-bucket", CreateBucketConfiguration={"LocationConstraint": "us-east-2"})
+        job = built_job(tmp_path)
+        answer = job.handler({}, None)
+        json.dumps(answer)
+        assert answer["result"] == "8 of 8 sources came in"
+        assert answer["sources"]["french_sectors"].startswith("OK, through 2026-09 and 2026-10, 23 new values")
+        raw = s3.get_object(Bucket="test-bucket", Key="store/export/sector-signals-data.zip")["Body"].read()
+        assert len(Store(tmp_path / "home").load_export(raw)) == 22
+
+        broken.add(src.OIL)
+        again = job.handler({"key1": "value1"}, None)           # the Test button's own sample event
+        assert again["result"] == "7 of 8 sources came in"
+        assert again["sources"]["eia_oil"] == "FAILED: TimeoutError: no answer"
+        with pytest.raises(RuntimeError, match="eia_oil"):
+            job.handler({"weekly": True}, None)
+
+
+def test_the_series_lists_match_what_is_collected(tmp_path):
     names = set(collect(Store(tmp_path), get=web)["series"])
-    text = Path(__file__).parents[1].joinpath("aws/template.yaml").read_text()
-    listed = re.search(r'series\.values: "([^"]+)"', text).group(1).split(",")
-    assert set(listed) == names
+    listed = re.search(r'series\.values: "([^"]+)"', BUILT.read_text()).group(1).split(",")
+    assert set(listed) == names == set(built_job(tmp_path).SERIES)
 
 
-def test_the_aws_template_is_valid():
+def test_the_aws_file_is_valid():
     pytest.importorskip("cfnlint")
     from cfnlint.api import lint_all
-    template = Path(__file__).parents[1].joinpath("aws/template.yaml").read_text()
-    assert [str(m) for m in lint_all(template) if m.rule.id[0] in "EW" and m.rule.id != "W3002"] == []
+    assert [str(m) for m in lint_all(BUILT.read_text()) if m.rule.id[0] in "EW"] == []

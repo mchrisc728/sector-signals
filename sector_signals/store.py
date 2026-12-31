@@ -10,11 +10,13 @@ from __future__ import annotations
 import io
 import json
 import os
+import zipfile
 from pathlib import Path
 
 import pandas as pd
 
 COLUMNS = ["obs_date", "value", "first_seen"]
+EXPORT = "export/sector-signals-data.zip"
 
 
 class Store:
@@ -56,6 +58,12 @@ class Store:
         raw = self.read_bytes(f"observations/series={series_id}/data.parquet")
         return pd.DataFrame(columns=COLUMNS) if raw is None else pd.read_parquet(io.BytesIO(raw))
 
+    def _save(self, series_id: str, rows: pd.DataFrame) -> None:
+        buffer = io.BytesIO()
+        # Athena reads microsecond timestamps, not nanosecond ones.
+        rows.to_parquet(buffer, index=False, coerce_timestamps="us", allow_truncated_timestamps=True)
+        self.write_bytes(f"observations/series={series_id}/data.parquet", buffer.getvalue())
+
     def as_of(self, series_id: str, when=None) -> pd.Series:
         """The latest value known for each date, or the latest known on `when`."""
         rows = self.history(series_id)
@@ -82,11 +90,30 @@ class Store:
             rows = pd.DataFrame({"obs_date": fresh.index, "value": fresh.values, "first_seen": now})
             old = self.history(series_id)
             merged = rows if old.empty else pd.concat([old, rows], ignore_index=True)
-            buffer = io.BytesIO()
-            # Athena reads microsecond timestamps, not nanosecond ones.
-            merged.to_parquet(buffer, index=False, coerce_timestamps="us", allow_truncated_timestamps=True)
-            self.write_bytes(f"observations/series={series_id}/data.parquet", buffer.getvalue())
+            self._save(series_id, merged)
         return {"new": int(is_new.sum()), "revised": int(is_revised.sum())}
+
+    def export(self, series_ids) -> str:
+        """Every row of the given series as one zipped CSV, to carry the data to another computer."""
+        parts = [self.history(i).assign(series=i) for i in sorted(series_ids)]
+        table = pd.concat([p for p in parts if len(p)], ignore_index=True)
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("observations.csv", table[["series", *COLUMNS]].to_csv(index=False))
+        self.write_bytes(EXPORT, buffer.getvalue())
+        return EXPORT
+
+    def load_export(self, raw: bytes) -> dict[str, int]:
+        """Adds an exported file, keeping the day each value was first seen. Loading it twice adds nothing."""
+        with zipfile.ZipFile(io.BytesIO(raw)) as z:
+            table = pd.read_csv(io.BytesIO(z.read("observations.csv")), float_precision="round_trip")
+        for column in ("obs_date", "first_seen"):
+            table[column] = pd.to_datetime(table[column], format="ISO8601")
+        for series_id, rows in table.groupby("series"):
+            old = self.history(series_id)
+            merged = rows[COLUMNS] if old.empty else pd.concat([old, rows[COLUMNS]], ignore_index=True)
+            self._save(series_id, merged.drop_duplicates(["obs_date", "first_seen"]))
+        return table.groupby("series").size().to_dict()
 
     def log_run(self, summary: dict) -> None:
         stamp = summary["started"].replace(":", "").replace("-", "")

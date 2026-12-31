@@ -1,48 +1,57 @@
 # Running it on AWS
 
-Nothing here has been deployed. The template is checked with `cfn-lint`, and the storage code is tested against a
-simulated S3.
+`dist/sector-signals.yaml` is the whole setup in one file, with the job's code inside it. `python aws/build.py` makes it
+from `aws/template.yaml` and the package.
 
-It makes a private bucket, a small job that runs the same collector, a weekly schedule that starts **off**, an
-optional failure e-mail, and a table so Athena can query the data with SQL.
+It makes a private bucket, a job that runs the same collector, a weekly start (Mondays), and, if you ask for them, a
+failure e-mail and a table for SQL queries. The sector returns may not be passed on, so the bucket stays private.
 
 ## Cost
 
-About **$0.12 a month** with the failure e-mail, and about 2 cents without it, at US East prices seen on December 30, 2026.
+About **2 cents a month**, or up to 12 cents with the optional failure e-mail, at US East prices seen on December 30, 2026.
 
 | Part | Assumption | A month |
 |---|---|---|
 | [S3 storage](https://builder.aws.com/content/3MsnWYkMSmEeop3AwJy5hOA2mPE/amazon-s-decoded-the-five-prices-behind-one-bucket) | Up to 0.5 GB with old copies, $0.023 a GB | $0.01 |
 | S3 requests | About 100 writes and 200 reads | under $0.01 |
 | [Lambda](https://aws.amazon.com/lambda/pricing/) | 4.3 runs of 2 minutes at 1 GB, before the free tier | under $0.01 |
-| [Scheduler](https://aws.amazon.com/eventbridge/pricing) | Inside 14 million free starts | $0 |
+| [Weekly start](https://aws.amazon.com/eventbridge/pricing) | About 4 | under $0.01 |
 | [Logs](https://aws.amazon.com/cloudwatch/pricing/) | Inside 5 GB free | $0 |
 | [Alarm](https://aws.amazon.com/cloudwatch/pricing/) | One, if not covered by the 10 free ones | $0.10 |
-| [Athena](https://aws.amazon.com/athena/pricing/) | 100 small queries, $5 a TB, 10 MB minimum each | under $0.01 |
+| [Athena](https://aws.amazon.com/athena/pricing/), only if you turn it on | 100 small queries, $5 a TB, 10 MB minimum each | under $0.01 |
 
 The assumptions are guesses until it has run once. Set an AWS budget alert anyway.
 
-## Deploy
+## Set it up
 
-Needs the AWS CLI, signed in, and a bucket to upload code to. This creates billable resources.
+1. In the AWS console, open **CloudFormation** in the region you use and choose **Create stack**, **With new resources**.
+2. Choose **Upload a template file** and pick `dist/sector-signals.yaml`.
+3. Name the stack `sector-signals` and leave the three settings as they are.
+4. Tick the box about IAM resources and press **Submit**.
+
+## First run
+
+1. When the stack says `CREATE_COMPLETE`, open its **Outputs** tab and the **FirstRun** link.
+2. Press **Test**. Any test event will do. It takes a minute or two.
+3. The answer lists all eight sources, each with "OK, through 2026-10" or "FAILED" and the reason. Good sources are saved even
+   when another fails, and pressing Test again is safe.
+
+A run started by hand shows as succeeded even if a source failed, so read the list. A weekly run with a failed source
+ends as an error.
+
+## Getting the data back
+
+Every run writes one file, `sector-signals-data.zip`. Open the **DataFile** link in Outputs, tick the file and press
+**Download**. Then:
 
 ```
-mkdir -p build/collector
-cp -r sector_signals aws/handler.py build/collector/
-aws cloudformation package --template-file aws/template.yaml --s3-bucket YOUR-CODE-BUCKET --output-template-file aws/packaged.yaml
-aws cloudformation deploy --template-file aws/packaged.yaml --stack-name sector-signals --capabilities CAPABILITY_IAM
+python -m sector_signals load sector-signals-data.zip --store data
+python -m sector_signals analyze --store data
+python -m sector_signals recent --store data
 ```
 
-Then run it once by hand and read the result:
+No access key is needed anywhere.
 
-```
-aws lambda invoke --function-name sector-signals-collect --cli-read-timeout 700 out.json && cat out.json
-```
+## Take it down
 
-When that looks right, turn on the weekly run by adding `--parameter-overrides ScheduleState=ENABLED AlertEmail=you@example.com`
-to the deploy command.
-
-To move history already collected on your computer: `aws s3 sync data s3://BUCKET/store`.
-
-To remove it: `aws cloudformation delete-stack --stack-name sector-signals`. The bucket is kept on purpose, so delete
-it by hand if you want the data gone.
+Delete the stack. The bucket is kept on purpose, so empty and delete it by hand if you want the data gone.

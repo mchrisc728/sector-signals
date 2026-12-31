@@ -207,3 +207,9 @@ def test_the_page_shows_both_tests_and_the_saved_page_is_current():
     html = report.page(*saved)
     assert "2008 forward, on short windows" in html and "The long test" in html
     assert html == (out / "index.html").read_text()
+
+
+def test_collected_data_runs_through_the_short_window_test(tmp_path):
+    result = analysis.recent_run(from_store(filled_store(tmp_path)))
+    main = next(s for s in result["settings"] if s["main"])
+    assert (main["pairs"], main["months_scored"]) == (96, 189)     # January 2011 to September 2026

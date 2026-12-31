@@ -1,4 +1,4 @@
-"""python -m sector_signals collect | analyze | recent"""
+"""python -m sector_signals collect | load | analyze | recent"""
 from __future__ import annotations
 
 import argparse
@@ -33,6 +33,10 @@ def main(argv=None) -> int:
     a.add_argument("--draws", type=int, default=200, help="repeats in the luck check")
     r = commands.add_parser("recent", help="the 2008-forward test on short windows; rewrites the page with both")
     r.add_argument("--out", default="results")
+    r.add_argument("--store", help="use collected data; without this, use the history inside the packages")
+    l = commands.add_parser("load", help="add the data file that the AWS job makes")
+    l.add_argument("file")
+    l.add_argument("--store", default="data")
     args = parser.parse_args(argv)
 
     if args.command == "collect":
@@ -43,9 +47,16 @@ def main(argv=None) -> int:
             print(f"FAILED {name}: {error}", file=sys.stderr)
         return 1 if summary["failed"] else 0
 
+    if args.command == "load":
+        store = Store(args.store)
+        for name, count in store.load_export(Path(args.file).read_bytes()).items():
+            print(f"{name:18} {count:6} rows, through {store.as_of(name).index[-1]:%Y-%m-%d}")
+        return 0
+
     if args.command == "recent":
         out = Path(args.out)
-        result = analysis.recent_run(features.from_packages_recent())
+        data = features.from_store(Store(args.store)) if args.store else features.from_packages_recent()
+        result = analysis.recent_run(data)
         (out / "recent.json").write_text(json.dumps(result, indent=1, default=float))
         write_page(out)
         main_setting = next(s for s in result["settings"] if s["main"])

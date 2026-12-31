@@ -1,0 +1,562 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Sector signals. Collects free market and economic history into a private S3 bucket once a week.
+
+Parameters:
+  AlertEmail:
+    Type: String
+    Default: ""
+    Description: Optional. Gets a mail when a weekly run fails. Adds up to 10 cents a month. Leave blank for none.
+  WeeklyRun:
+    Type: String
+    Default: ENABLED
+    AllowedValues: [ENABLED, DISABLED]
+    Description: Collects new data every Monday morning. DISABLED means only when you start it by hand.
+  SqlTable:
+    Type: String
+    Default: "no"
+    AllowedValues: ["no", "yes"]
+    Description: Adds a table so Athena can query the data with SQL. Not needed for the analysis.
+
+Conditions:
+  HasEmail: !Not [!Equals [!Ref AlertEmail, ""]]
+  HasTable: !Equals [!Ref SqlTable, "yes"]
+
+Resources:
+  Data:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: RetainExceptOnCreate  # kept if the stack is deleted, cleaned up if creating it fails
+    UpdateReplacePolicy: Retain
+    Properties:
+      VersioningConfiguration: {Status: Enabled}
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: {SSEAlgorithm: AES256}
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      LifecycleConfiguration:
+        Rules:
+          - Id: drop-old-copies
+            Status: Enabled
+            NoncurrentVersionExpiration: {NoncurrentDays: 90}
+          - Id: drop-query-results
+            Status: Enabled
+            Prefix: athena/
+            ExpirationInDays: 7
+
+  CollectorRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - {Effect: Allow, Principal: {Service: lambda.amazonaws.com}, Action: "sts:AssumeRole"}
+      Policies:
+        - PolicyName: collect
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: ["s3:GetObject", "s3:PutObject"]
+                Resource: !Sub "${Data.Arn}/store/*"
+              # Without ListBucket, S3 answers "access denied" for a file that isn't there yet.
+              - {Effect: Allow, Action: "s3:ListBucket", Resource: !GetAtt Data.Arn}
+              - Effect: Allow
+                Action: ["logs:CreateLogStream", "logs:PutLogEvents"]
+                Resource: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${AWS::StackName}-collect:*"
+
+  CollectorLogs:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${AWS::StackName}-collect"
+      RetentionInDays: 30
+
+  Collector:
+    Type: AWS::Lambda::Function
+    DependsOn: CollectorLogs
+    Properties:
+      FunctionName: !Sub "${AWS::StackName}-collect"
+      Runtime: python3.13
+      Architectures: [x86_64]
+      Handler: index.handler
+      # AWS's own pandas layer, version 3.19.0.
+      Layers: [!Sub "arn:aws:lambda:${AWS::Region}:336392948345:layer:AWSSDKPandas-Python313:18"]
+      Role: !GetAtt CollectorRole.Arn
+      MemorySize: 1024
+      Timeout: 600
+      Environment:
+        Variables: {STORE: !Sub "s3://${Data}/store"}
+      Code:
+        ZipFile: |
+          from __future__ import annotations
+
+          # ----- sector_signals/sources.py -----
+          """Where each series comes from, and how to read the file it arrives in.
+
+          Every source here is an official publisher that needs no key. FRED is left out on
+          purpose: its terms bar storing its content, and this project is a store.
+          See docs/data-sources.md.
+          """
+
+          import csv
+          import html
+          import io
+          import json
+          import re
+          import urllib.request
+          import zipfile
+          from dataclasses import dataclass
+          from datetime import date
+          from typing import Callable
+
+          import pandas as pd
+
+          FRENCH = "https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/ftp/"
+          H15 = ("https://www.federalreserve.gov/datadownload/Output.aspx?rel=H15"
+                 "&series=bf17364827e38702b42a58cf8eaa3f78&lastobs=&from=&to="
+                 "&filetype=csv&label=include&layout=seriescolumn")
+          EBP = "https://www.federalreserve.gov/econres/notes/feds-notes/ebp_csv.csv"
+          DOLLAR_OLD = "https://www.federalreserve.gov/releases/H10/Summary/indexb_m.txt"
+          DOLLAR_NEW = "https://www.federalreserve.gov/releases/h10/summary/jrxwtfb_nm.htm"
+          OIL = "https://www.eia.gov/dnav/pet/hist/LeafHandler.ashx?n=pet&s=rwtc&f=m"
+          BLS = "https://api.bls.gov/publicAPI/v1/timeseries/data/"
+
+          SECTORS = ["NoDur", "Durbl", "Manuf", "Enrgy", "Chems", "BusEq",
+                     "Telcm", "Utils", "Shops", "Hlth", "Money", "Other"]
+          SECTOR_NAMES = {
+              "NoDur": "Consumer staples", "Durbl": "Cars and durables", "Manuf": "Manufacturing",
+              "Enrgy": "Energy", "Chems": "Chemicals", "BusEq": "Technology", "Telcm": "Telecom",
+              "Utils": "Utilities", "Shops": "Retail", "Hlth": "Health care",
+              "Money": "Finance", "Other": "Other",
+          }
+          MONTHS = {m: i for i, m in enumerate(
+              "JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC".split(), 1)}
+
+
+          def download(url: str, body: dict | None = None) -> bytes:
+              data = json.dumps(body).encode() if body is not None else None
+              request = urllib.request.Request(url, data=data, headers={
+                  "User-Agent": "sector-signals/1.0", "Content-Type": "application/json"})
+              with urllib.request.urlopen(request, timeout=60) as response:
+                  return response.read()
+
+
+          def _series(rows: dict) -> pd.Series:
+              s = pd.Series(rows, dtype=float).sort_index()
+              s.index = pd.DatetimeIndex(s.index)
+              return s
+
+
+          def month_end(year: int, month: int) -> pd.Timestamp:
+              return pd.Timestamp(year, month, 1) + pd.offsets.MonthEnd(0)
+
+
+          # ---------- readers: bytes in, {series_id: Series} out ----------
+
+          def read_french(raw: bytes, columns: dict[str, str], section: str | None = None) -> dict[str, pd.Series]:
+              """Monthly rows of a Ken French zip. `section` is the title above the wanted table."""
+              with zipfile.ZipFile(io.BytesIO(raw)) as z:
+                  lines = z.read(z.namelist()[0]).decode("latin-1").splitlines()
+              start = 0
+              if section:
+                  start = next(i for i, line in enumerate(lines) if section in line) + 1
+              header, rows = None, {name: {} for name in columns.values()}
+              for line in lines[start:]:
+                  cells = [c.strip() for c in line.split(",")]
+                  if header is None:
+                      if len(cells) > 1 and cells[0] == "" and cells[1] in columns:
+                          header = cells
+                      continue
+                  if not re.fullmatch(r"\d{6}", cells[0]):
+                      break  # the first non-monthly line ends the table
+                  when = month_end(int(cells[0][:4]), int(cells[0][4:]))
+                  for column, name in columns.items():
+                      value = float(cells[header.index(column)])
+                      if value > -99:  # -99.99 and -999 mean missing
+                          rows[name][when] = value / 100
+              if header is None:
+                  raise ValueError("French file: header row not found")
+              return {name: _series(r) for name, r in rows.items()}
+
+
+          def read_h15(raw: bytes) -> dict[str, pd.Series]:
+              wanted = {"RIFLGFCY01_N.B": "yield_1y", "RIFLGFCY10_N.B": "yield_10y"}
+              header, rows = None, {name: {} for name in wanted.values()}
+              for cells in csv.reader(io.StringIO(raw.decode("utf-8-sig"))):
+                  if not cells:
+                      continue
+                  if cells[0] == "Time Period":
+                      header = cells
+                  elif header and re.fullmatch(r"\d{4}-\d\d-\d\d", cells[0]):
+                      for column, name in wanted.items():
+                          try:
+                              rows[name][pd.Timestamp(cells[0])] = float(cells[header.index(column)])
+                          except ValueError:
+                              pass  # blank or ND: a holiday
+              if header is None:
+                  raise ValueError("H.15 file: header row not found")
+              return {name: _series(r) for name, r in rows.items()}
+
+
+          def read_ebp(raw: bytes) -> dict[str, pd.Series]:
+              frame = pd.read_csv(io.BytesIO(raw))
+              frame.columns = [c.strip().lower() for c in frame.columns]
+              when = pd.to_datetime(frame["date"]) + pd.offsets.MonthEnd(0)
+              return {"credit_spread": pd.Series(frame["gz_spread"].astype(float).values, index=when).dropna()}
+
+
+          def read_dollar(raw: bytes, name: str) -> dict[str, pd.Series]:
+              text = html.unescape(re.sub(r"<[^>]+>", " ", raw.decode("latin-1")))
+              found = re.findall(r"\b([A-Z]{3})\s+(\d{4})\s+(\d+\.\d+)", text)
+              return {name: _series({month_end(int(y), MONTHS[m]): float(v)
+                                     for m, y, v in found if m in MONTHS})}
+
+
+          def read_oil(raw: bytes) -> dict[str, pd.Series]:
+              rows = {}
+              for tr in re.findall(r"<tr[^>]*>(.*?)</tr>", raw.decode("latin-1"), flags=re.S | re.I):
+                  cells = [html.unescape(re.sub(r"<[^>]+>", "", td)).replace("\xa0", " ").strip()
+                           for td in re.findall(r"<td[^>]*>(.*?)</td>", tr, flags=re.S | re.I)]
+                  if cells and re.fullmatch(r"(19|20)\d\d", cells[0]):
+                      for month, cell in enumerate(cells[1:13], 1):
+                          if re.fullmatch(r"-?\d+(\.\d+)?", cell):
+                              rows[month_end(int(cells[0]), month)] = float(cell)
+              return {"oil_wti": _series(rows)}
+
+
+          def read_bls(raw: bytes, names: dict[str, str]) -> dict[str, pd.Series]:
+              payload = json.loads(raw)
+              if payload.get("status") != "REQUEST_SUCCEEDED":
+                  raise ValueError(f"BLS refused the request: {payload.get('message')}")
+              out = {}
+              for block in payload["Results"]["series"]:
+                  rows = {}
+                  for item in block["data"]:
+                      month = int(item["period"][1:])
+                      if month <= 12 and re.fullmatch(r"-?\d+(\.\d+)?", item["value"]):
+                          rows[month_end(int(item["year"]), month)] = float(item["value"])
+                  out[names[block["seriesID"]]] = _series(rows)
+              return out
+
+
+          # ---------- fetchers ----------
+
+          def fetch_bls(since: date | None, get=download) -> dict[str, pd.Series]:
+              """BLS gives ten years a request without a key, so the first run takes eight requests."""
+              names = {"CUUR0000SA0": "cpi", "LNU04000000": "unemployment"}
+              first, last = (since.year - 1 if since else 1948), date.today().year
+              parts: dict[str, list] = {n: [] for n in names.values()}
+              for start in range(first, last + 1, 10):
+                  body = {"seriesid": list(names), "startyear": str(start), "endyear": str(min(start + 9, last))}
+                  for name, s in read_bls(get(BLS, body), names).items():
+                      if len(s):
+                          parts[name].append(s)
+              return {n: pd.concat(p).sort_index() for n, p in parts.items() if p}
+
+
+          @dataclass(frozen=True)
+          class Source:
+              name: str
+              url: str
+              fetch: Callable  # (since, get) -> {series_id: Series}
+
+
+          SOURCES = [
+              Source("french_sectors", FRENCH + "12_Industry_Portfolios_CSV.zip", lambda since, get: read_french(
+                  get(FRENCH + "12_Industry_Portfolios_CSV.zip"),
+                  {s: f"sector_{s}" for s in SECTORS}, "Average Value Weighted Returns -- Monthly")),
+              Source("french_market", FRENCH + "F-F_Research_Data_Factors_CSV.zip", lambda since, get: read_french(
+                  get(FRENCH + "F-F_Research_Data_Factors_CSV.zip"),
+                  {"Mkt-RF": "market_excess", "RF": "bill_return"})),
+              Source("fed_yields", H15, lambda since, get: read_h15(get(H15))),
+              Source("fed_credit_spread", EBP, lambda since, get: read_ebp(get(EBP))),
+              Source("fed_dollar_old", DOLLAR_OLD, lambda since, get: read_dollar(get(DOLLAR_OLD), "dollar_old")),
+              Source("fed_dollar_new", DOLLAR_NEW, lambda since, get: read_dollar(get(DOLLAR_NEW), "dollar_new")),
+              Source("eia_oil", OIL, lambda since, get: read_oil(get(OIL))),
+              Source("bls_prices_jobs", BLS, fetch_bls),
+          ]
+
+
+          # ----- sector_signals/store.py -----
+          """Append-only store. Works on a folder or on s3://bucket/prefix with the same code.
+
+          Each series is one Parquet file at observations/series=<id>/data.parquet. A row is
+          (obs_date, value, first_seen). A value that is later revised is added as a new row
+          and the old one stays, so `as_of` can show what was known on any past day since
+          collecting began.
+          """
+
+          import io
+          import json
+          import os
+          import zipfile
+          from pathlib import Path
+
+          import pandas as pd
+
+          COLUMNS = ["obs_date", "value", "first_seen"]
+          EXPORT = "export/sector-signals-data.zip"
+
+
+          class Store:
+              def __init__(self, root: str, s3=None):
+                  self.root = str(root).rstrip("/")
+                  self.s3 = None
+                  if self.root.startswith("s3://"):
+                      if s3 is None:
+                          import boto3
+                          s3 = boto3.client("s3")
+                      self.s3 = s3
+                      self.bucket, _, self.prefix = self.root[5:].partition("/")
+
+              # ----- bytes in and out -----
+              def _key(self, path: str) -> str:
+                  return f"{self.prefix}/{path}" if self.prefix else path
+
+              def read_bytes(self, path: str) -> bytes | None:
+                  if self.s3:
+                      try:
+                          return self.s3.get_object(Bucket=self.bucket, Key=self._key(path))["Body"].read()
+                      except self.s3.exceptions.NoSuchKey:
+                          return None
+                  file = Path(self.root, path)
+                  return file.read_bytes() if file.exists() else None
+
+              def write_bytes(self, path: str, data: bytes) -> None:
+                  if self.s3:
+                      self.s3.put_object(Bucket=self.bucket, Key=self._key(path), Body=data)
+                      return
+                  file = Path(self.root, path)
+                  file.parent.mkdir(parents=True, exist_ok=True)
+                  temporary = file.with_suffix(".tmp")
+                  temporary.write_bytes(data)
+                  os.replace(temporary, file)  # a crash never leaves half a file
+
+              # ----- observations -----
+              def history(self, series_id: str) -> pd.DataFrame:
+                  raw = self.read_bytes(f"observations/series={series_id}/data.parquet")
+                  return pd.DataFrame(columns=COLUMNS) if raw is None else pd.read_parquet(io.BytesIO(raw))
+
+              def _save(self, series_id: str, rows: pd.DataFrame) -> None:
+                  buffer = io.BytesIO()
+                  # Athena reads microsecond timestamps, not nanosecond ones.
+                  rows.to_parquet(buffer, index=False, coerce_timestamps="us", allow_truncated_timestamps=True)
+                  self.write_bytes(f"observations/series={series_id}/data.parquet", buffer.getvalue())
+
+              def as_of(self, series_id: str, when=None) -> pd.Series:
+                  """The latest value known for each date, or the latest known on `when`."""
+                  rows = self.history(series_id)
+                  if when is not None:
+                      rows = rows[rows["first_seen"] <= pd.Timestamp(when)]
+                  if rows.empty:
+                      return pd.Series(dtype=float, name=series_id)
+                  rows = rows.sort_values("first_seen", kind="stable").drop_duplicates("obs_date", keep="last")
+                  return rows.set_index("obs_date")["value"].sort_index().rename(series_id)
+
+              def add(self, series_id: str, incoming: pd.Series, now=None) -> dict[str, int]:
+                  """Adds only new dates and changed values. Running it twice adds nothing."""
+                  incoming = incoming.dropna()
+                  if incoming.empty:
+                      raise ValueError(f"{series_id}: the source returned no rows")
+                  if incoming.index.has_duplicates:
+                      raise ValueError(f"{series_id}: the source returned a date twice")
+                  now = pd.Timestamp(now) if now is not None else pd.Timestamp.now("UTC").tz_localize(None)
+                  known = self.as_of(series_id).reindex(incoming.index)
+                  is_new = known.isna()
+                  is_revised = ~is_new & ((known - incoming).abs() > 1e-9)
+                  fresh = incoming[is_new | is_revised]
+                  if len(fresh):
+                      rows = pd.DataFrame({"obs_date": fresh.index, "value": fresh.values, "first_seen": now})
+                      old = self.history(series_id)
+                      merged = rows if old.empty else pd.concat([old, rows], ignore_index=True)
+                      self._save(series_id, merged)
+                  return {"new": int(is_new.sum()), "revised": int(is_revised.sum())}
+
+              def export(self, series_ids) -> str:
+                  """Every row of the given series as one zipped CSV, to carry the data to another computer."""
+                  parts = [self.history(i).assign(series=i) for i in sorted(series_ids)]
+                  table = pd.concat([p for p in parts if len(p)], ignore_index=True)
+                  buffer = io.BytesIO()
+                  with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as z:
+                      z.writestr("observations.csv", table[["series", *COLUMNS]].to_csv(index=False))
+                  self.write_bytes(EXPORT, buffer.getvalue())
+                  return EXPORT
+
+              def load_export(self, raw: bytes) -> dict[str, int]:
+                  """Adds an exported file, keeping the day each value was first seen. Loading it twice adds nothing."""
+                  with zipfile.ZipFile(io.BytesIO(raw)) as z:
+                      table = pd.read_csv(io.BytesIO(z.read("observations.csv")), float_precision="round_trip")
+                  for column in ("obs_date", "first_seen"):
+                      table[column] = pd.to_datetime(table[column], format="ISO8601")
+                  for series_id, rows in table.groupby("series"):
+                      old = self.history(series_id)
+                      merged = rows[COLUMNS] if old.empty else pd.concat([old, rows[COLUMNS]], ignore_index=True)
+                      self._save(series_id, merged.drop_duplicates(["obs_date", "first_seen"]))
+                  return table.groupby("series").size().to_dict()
+
+              def log_run(self, summary: dict) -> None:
+                  stamp = summary["started"].replace(":", "").replace("-", "")
+                  self.write_bytes(f"runs/{stamp}.json", json.dumps(summary, indent=1).encode())
+
+
+          # ----- sector_signals/collect.py -----
+          """One collecting run: ask every source, add what is new, and say what happened."""
+
+          import pandas as pd
+
+
+          FIRST_SERIES = {"bls_prices_jobs": "cpi"}
+
+
+          def collect(store: Store, sources=SOURCES, get=download, now=None) -> dict:
+              now = pd.Timestamp(now) if now is not None else pd.Timestamp.now("UTC").tz_localize(None)
+              summary = {"started": now.isoformat(timespec="seconds"), "sources": {}, "series": {}, "failed": {}}
+              for source in sources:
+                  try:
+                      since = None
+                      if source.name in FIRST_SERIES:
+                          known = store.as_of(FIRST_SERIES[source.name])
+                          since = known.index[-1].date() if len(known) else None
+                      fetched = source.fetch(since, get)
+                      for series_id, values in fetched.items():
+                          summary["series"][series_id] = {
+                              **store.add(series_id, values, now), "through": f"{values.index[-1]:%Y-%m-%d}"}
+                      summary["sources"][source.name] = list(fetched)
+                  except Exception as error:  # one broken source must not stop the others
+                      summary["failed"][source.name] = f"{type(error).__name__}: {error}"
+              store.log_run(summary)
+              return summary
+
+
+          def plain_words(summary: dict) -> dict:
+              """The run as someone reads it on the AWS page: each source, and up to which month it goes."""
+              lines = {}
+              for name, ids in summary["sources"].items():
+                  rows = [summary["series"][i] for i in ids]
+                  through = sorted({row["through"][:7] for row in rows})
+                  lines[name] = (f"OK, through {' and '.join(through)}, {sum(r['new'] for r in rows):,} new values, "
+                                 f"{sum(r['revised'] for r in rows):,} changed")
+              for name, error in summary["failed"].items():
+                  lines[name] = f"FAILED: {error}"
+              total = len(summary["sources"]) + len(summary["failed"])
+              return {"result": f"{len(summary['sources'])} of {total} sources came in", "sources": lines}
+
+
+          # ----- aws/handler.py -----
+          """Lambda entry point: the same collecting run, writing to S3."""
+          import json
+          import os
+
+
+          SERIES = [f"sector_{s}" for s in SECTORS] + [
+              "market_excess", "bill_return", "yield_1y", "yield_10y", "credit_spread",
+              "dollar_old", "dollar_new", "oil_wti", "cpi", "unemployment"]
+
+
+          def handler(event, context):
+              store = Store(os.environ["STORE"])
+              summary = collect(store)
+              answer = plain_words(summary)
+              if summary["sources"]:
+                  answer["data_file"] = f"{store.root}/{store.export(SERIES)}"
+              print(json.dumps(answer, indent=1))
+              # A run you start by hand shows this answer on the page. A weekly run has nobody reading, so a failed
+              # source ends it as an error, which is what sets off the optional e-mail. The good sources are saved.
+              if summary["failed"] and isinstance(event, dict) and event.get("weekly"):
+                  raise RuntimeError(json.dumps(answer["sources"]))
+              return answer
+
+  # A failed weekly run waits for the next week instead of being tried again at once.
+  NoRetry:
+    Type: AWS::Lambda::EventInvokeConfig
+    Properties:
+      FunctionName: !Ref Collector
+      Qualifier: $LATEST
+      MaximumRetryAttempts: 0
+
+  Weekly:
+    Type: AWS::Events::Rule
+    Properties:
+      Description: Monday at 12:00 UTC, which is 7 AM in New York in winter and 8 AM in summer.
+      ScheduleExpression: cron(0 12 ? * MON *)
+      State: !Ref WeeklyRun
+      Targets:
+        - {Id: collect, Arn: !GetAtt Collector.Arn, Input: '{"weekly": true}'}
+
+  WeeklyMayRun:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref Collector
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt Weekly.Arn
+
+  Alerts:
+    Type: AWS::SNS::Topic
+    Condition: HasEmail
+    Properties:
+      Subscription:
+        - {Protocol: email, Endpoint: !Ref AlertEmail}
+
+  FailedRun:
+    Type: AWS::CloudWatch::Alarm
+    Condition: HasEmail
+    Properties:
+      AlarmDescription: A collecting run failed, wholly or for one source.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions: [{Name: FunctionName, Value: !Ref Collector}]
+      Statistic: Sum
+      Period: 3600
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Alerts]
+
+  Catalog:
+    Type: AWS::Glue::Database
+    Condition: HasTable
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseInput: {Name: sector_signals}
+
+  Observations:
+    Type: AWS::Glue::Table
+    Condition: HasTable
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref Catalog
+      TableInput:
+        Name: observations
+        TableType: EXTERNAL_TABLE
+        Parameters:
+          classification: parquet
+          projection.enabled: "true"
+          projection.series.type: enum
+          projection.series.values: "sector_NoDur,sector_Durbl,sector_Manuf,sector_Enrgy,sector_Chems,sector_BusEq,sector_Telcm,sector_Utils,sector_Shops,sector_Hlth,sector_Money,sector_Other,market_excess,bill_return,yield_1y,yield_10y,credit_spread,dollar_old,dollar_new,oil_wti,cpi,unemployment"
+          storage.location.template: !Sub "s3://${Data}/store/observations/series=${!series}/"
+        PartitionKeys: [{Name: series, Type: string}]
+        StorageDescriptor:
+          Location: !Sub "s3://${Data}/store/observations/"
+          InputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetOutputFormat
+          SerdeInfo: {SerializationLibrary: org.apache.hadoop.hive.ql.io.parquet.serde.ParquetHiveSerDe}
+          Columns:
+            - {Name: obs_date, Type: timestamp}
+            - {Name: value, Type: double}
+            - {Name: first_seen, Type: timestamp}
+
+Outputs:
+  FirstRun:
+    Description: Open this, press Test, and read which sources came in. It takes a minute or two.
+    Value: !Sub "https://${AWS::Region}.console.aws.amazon.com/lambda/home?region=${AWS::Region}#/functions/${Collector}?tab=testing"
+  DataFile:
+    Description: After a run, sector-signals-data.zip is here. Press Download.
+    Value: !Sub "https://${AWS::Region}.console.aws.amazon.com/s3/buckets/${Data}?region=${AWS::Region}&prefix=store/export/"
+  Bucket:
+    Value: !Ref Data
