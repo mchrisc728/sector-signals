@@ -18,7 +18,12 @@ Checked on December 30, 2026. Prices and terms change, so check the linked page 
 the whole [Data Download Program](https://www.federalreserve.gov/releases/h15) on July 1, 2027. The loader will need a new
 source for yields before then, most likely the Treasury's own yearly files.
 
-BLS allows 25 requests a day and ten years a request without a key. The first run uses eight.
+| Daily returns for the 12 sectors, 49 finer industries and the market, from 2015 | Ken French Data Library | 1926 | Yes | As above | **No** |
+| Layoffs and payrolls: all, information, finance, business services, computer services | BLS | 2000 as loaded | Yes, yearly | Yes | Yes |
+| New business applications | [Census](https://www.census.gov/data/tables/time-series/econ/bfs/business-formation-statistics.html) | 2004 | Yes | Yes, a federal agency | Yes |
+| Pay as a share of sales, 2022, by industry | [Census](https://www.census.gov/data/datasets/2022/econ/susb/2022-susb.html) | 2022 only | No | Yes | Yes |
+
+BLS allows 25 requests a day and ten years a request without a key. The first run uses eleven, later runs two.
 
 The two BLS series are the unadjusted ones on purpose. The seasonally adjusted versions are reworked every
 year, so old values would hold facts nobody knew at the time.
@@ -53,5 +58,5 @@ something, Sharadar is the first one that answers a new question.
 
 ## Sites the first live download needs
 
-`mba.tuck.dartmouth.edu` (sector returns, the one that matters most), `www.federalreserve.gov`, `www.eia.gov` and
-`api.bls.gov`.
+`mba.tuck.dartmouth.edu` (sector returns, the one that matters most), `www.federalreserve.gov`, `www.eia.gov`,
+`api.bls.gov`, `www.census.gov` and `www2.census.gov`.

@@ -205,7 +205,7 @@ def test_the_page_shows_both_tests_and_the_saved_page_is_current():
     out = Path(__file__).parents[1] / "results"
     saved = [json.loads((out / f"{name}.json").read_text()) for name in ("results", "recent", "power")]
     html = report.page(*saved)
-    assert "2008 forward, on short windows" in html and "The long test" in html
+    assert "2008 forward, on short windows" in html and "The long test" in html and "waiting for data" in html
     assert html == (out / "index.html").read_text()
 
 

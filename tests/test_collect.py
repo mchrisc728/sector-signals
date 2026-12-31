@@ -45,6 +45,17 @@ U,NAICS11,BA_BA,US,2026,5299,5670,5254,5522,3756,3541,4209,3123,3872,2859,2748,
 A,TOTAL,BA_BA,US,2026,527347,499008,496350,508968,527266,532353,575501,530216,532413,500859,513508,
 U,TOTAL,BA_BA,PA,2026,1,1,1,1,1,1,1,1,1,1,1,
 """
+def payroll_file():
+    """Header and layout as served by Census on 30 Dec 2026, with made-up amounts."""
+    lines = ["STATE,NAICS,ENTRSIZE,FIRM,ESTB,EMPL,EMPLFL_N,PAYR,PAYRFL_N,RCPT,RCPTFL_N,STATEDSCR,NAICSDSCR,ENTRSIZEDSCR",
+             "00,--,01,6395635,8298562,135748407,G,8965035263,G,50848996830,G,United States,Total,01: Total"]
+    for code in sorted({c for codes in src.PAYROLL_CODES.values() for c in codes}):
+        lines.append(f"00,{code},01,1,1,1,G,20,G,100,G,United States,\"Name, with a comma\",01: Total")
+        lines.append(f"00,{code},02,1,1,1,G,90,G,100,G,United States,Small firms only,02: <5")
+    lines.append("01,523,01,1,1,1,G,99,G,100,G,Alabama,Finance,01: Total")
+    return "\n".join(lines).encode()
+
+
 OIL_PAGE = b"""<table><tr><th>Year</th><th>Jan</th></tr>
 <tr><td class='B4'>&nbsp;&nbsp;1986</td><td class='B3'>22.93</td><td class='B3'>15.46</td><td></td></tr>
 <tr><td>Release Date: 10/21/2026</td></tr></table>"""
@@ -77,7 +88,7 @@ FILES = {src.FRENCH + "12_Industry_Portfolios_CSV.zip": french_zip(SECTOR_ROWS),
          src.FRENCH + "12_Industry_Portfolios_daily_CSV.zip": daily_zip(src.SECTORS),
          src.FRENCH + "49_Industry_Portfolios_daily_CSV.zip": daily_zip(src.INDUSTRIES),
          src.FRENCH + "F-F_Research_Data_Factors_daily_CSV.zip": daily_zip(["Mkt-RF", "SMB", "HML", "RF"], title=""),
-         src.CENSUS: CENSUS_FILE, src.H15: H15_FILE, src.EBP: EBP_FILE, src.DOLLAR_OLD: OLD_DOLLAR,
+         src.CENSUS: CENSUS_FILE, src.PAYROLL: payroll_file(), src.H15: H15_FILE, src.EBP: EBP_FILE, src.DOLLAR_OLD: OLD_DOLLAR,
          src.DOLLAR_NEW: NEW_DOLLAR, src.OIL: OIL_PAGE}
 
 
@@ -103,6 +114,7 @@ def test_every_source_is_read(tmp_path):
         (pd.Timestamp("2015-01-02"), 0.01), (pd.Timestamp("2022-11-30"), -0.005)]   # 2014 is left out
     assert store.as_of("new_business_all")["2026-11-30"] == 402855 and len(store.as_of("new_business_all")) == 11
     assert len(store.as_of("new_business_likely_to_hire")) == 1    # S means withheld
+    assert store.as_of("payroll_share_Fin").tolist() == [0.2] == store.as_of("payroll_share_Autos").tolist()
     assert store.as_of("layoffs_finance").index[0] == pd.Timestamp("2001-01-31")
     assert (store.as_of("cpi").index.month == 1).all()             # M13 averages and "-" are skipped
 
@@ -236,14 +248,14 @@ def test_the_built_job_runs_from_first_start_to_data_file(monkeypatch, tmp_path)
         job = built_job(tmp_path)
         answer = job.handler({}, None)
         json.dumps(answer)
-        assert answer["result"] == "13 of 13 sources came in"
+        assert answer["result"] == "14 of 14 sources came in"
         assert answer["sources"]["french_sectors"].startswith("OK, through 2026-09 and 2026-10, 23 new values")
         raw = s3.get_object(Bucket="test-bucket", Key="store/export/sector-signals-data.zip")["Body"].read()
         assert len(Store(tmp_path / "home").load_export(raw)) == len(src.ALL_SERIES)
 
         broken.add(src.OIL)
         again = job.handler({"key1": "value1"}, None)           # the Test button's own sample event
-        assert again["result"] == "12 of 13 sources came in"
+        assert again["result"] == "13 of 14 sources came in"
         assert again["sources"]["eia_oil"] == "FAILED: TimeoutError: no answer"
         with pytest.raises(RuntimeError, match="eia_oil"):
             job.handler({"weekly": True}, None)

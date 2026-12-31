@@ -138,6 +138,16 @@ Resources:
           Boxes Trans Whlsl Rtail Meals Banks Insur RlEst Fin Other""".split()
           DAILY_START = pd.Timestamp("2015-01-01")  # enough for a quiet year before every AI date we test
           CENSUS = "https://www.census.gov/econ/bfs/csv/bfs_monthly.csv"
+          PAYROLL = "https://www2.census.gov/programs-surveys/susb/tables/2022/us_state_naics_detailedsizes_2022.txt"
+          # French industry -> the Census industries closest to it. French groups go by older codes, so this is approximate.
+          # Industries with no fair match (gold, coal, guns and so on) are left out.
+          PAYROLL_CODES = {
+              "Food": ["311"], "Books": ["5131"], "Clths": ["315"], "Hlth": ["62"], "MedEq": ["3391"], "Drugs": ["3254"],
+              "Cnstr": ["23"], "Steel": ["331"], "Mach": ["333"], "Autos": ["3361", "3362", "3363"], "Aero": ["3364"],
+              "Oil": ["211", "324"], "Util": ["22"], "Telcm": ["517"], "PerSv": ["61", "81"], "BusSv": ["5411", "5412", "5416", "5418", "561"],
+              "Hardw": ["3341"], "Softw": ["5132", "5415"], "Chips": ["3344"], "Paper": ["322"], "Trans": ["48-49"], "Whlsl": ["42"],
+              "Rtail": ["44-45"], "Meals": ["72"], "Banks": ["522"], "Insur": ["524"], "Fin": ["523"],
+          }
           BLS_MAIN = {"CUUR0000SA0": "cpi", "LNU04000000": "unemployment"}
           # Unadjusted figures. Thousands of layoffs and discharges, then thousands of people on payrolls.
           BLS_JOBS = {
@@ -275,6 +285,24 @@ Resources:
               return {name: _series(r) for name, r in rows.items() if r}
 
 
+          def read_payroll(raw: bytes) -> dict[str, pd.Series]:
+              """Pay as a share of sales in 2022, the last full year before ChatGPT, for each industry above."""
+              pay, sales = {}, {}
+              for row in csv.DictReader(io.StringIO(raw.decode("latin-1"))):
+                  if row["STATE"] != "00":
+                      break  # the national rows come first
+                  if row["ENTRSIZE"] == "01" and row["PAYR"].isdigit() and row["RCPT"].isdigit() and int(row["RCPT"]):
+                      pay[row["NAICS"]], sales[row["NAICS"]] = int(row["PAYR"]), int(row["RCPT"])
+              out = {}
+              for industry, codes in PAYROLL_CODES.items():
+                  if all(c in pay for c in codes):
+                      share = sum(pay[c] for c in codes) / sum(sales[c] for c in codes)
+                      out[f"payroll_share_{industry}"] = _series({pd.Timestamp("2022-12-31"): share})
+              if not out:
+                  raise ValueError("Census payroll file: no national rows found")
+              return out
+
+
           # ---------- fetchers ----------
 
           def fetch_bls(names: dict[str, str], first_year: int, since: date | None, get=download) -> dict[str, pd.Series]:
@@ -320,6 +348,8 @@ Resources:
               Source("bls_layoffs_payrolls", tuple(BLS_JOBS.values()), lambda since, get: fetch_bls(BLS_JOBS, 2000, since, get)),
               Source("census_new_businesses", ("new_business_all", "new_business_likely_to_hire"),
                      lambda since, get: read_census(get(CENSUS))),
+              Source("census_payroll_2022", tuple(f"payroll_share_{i}" for i in PAYROLL_CODES),
+                     lambda since, get: read_payroll(get(PAYROLL))),
           ]
           ALL_SERIES = [name for source in SOURCES for name in source.series]
 
@@ -583,7 +613,7 @@ Resources:
           classification: parquet
           projection.enabled: "true"
           projection.series.type: enum
-          projection.series.values: "sector_NoDur,sector_Durbl,sector_Manuf,sector_Enrgy,sector_Chems,sector_BusEq,sector_Telcm,sector_Utils,sector_Shops,sector_Hlth,sector_Money,sector_Other,market_excess,bill_return,daily12_NoDur,daily12_Durbl,daily12_Manuf,daily12_Enrgy,daily12_Chems,daily12_BusEq,daily12_Telcm,daily12_Utils,daily12_Shops,daily12_Hlth,daily12_Money,daily12_Other,daily49_Agric,daily49_Food,daily49_Soda,daily49_Beer,daily49_Smoke,daily49_Toys,daily49_Fun,daily49_Books,daily49_Hshld,daily49_Clths,daily49_Hlth,daily49_MedEq,daily49_Drugs,daily49_Chems,daily49_Rubbr,daily49_Txtls,daily49_BldMt,daily49_Cnstr,daily49_Steel,daily49_FabPr,daily49_Mach,daily49_ElcEq,daily49_Autos,daily49_Aero,daily49_Ships,daily49_Guns,daily49_Gold,daily49_Mines,daily49_Coal,daily49_Oil,daily49_Util,daily49_Telcm,daily49_PerSv,daily49_BusSv,daily49_Hardw,daily49_Softw,daily49_Chips,daily49_LabEq,daily49_Paper,daily49_Boxes,daily49_Trans,daily49_Whlsl,daily49_Rtail,daily49_Meals,daily49_Banks,daily49_Insur,daily49_RlEst,daily49_Fin,daily49_Other,daily_market_excess,daily_bill_return,yield_1y,yield_10y,credit_spread,dollar_old,dollar_new,oil_wti,cpi,unemployment,layoffs_all,layoffs_information,layoffs_finance,layoffs_business_services,jobs_all,jobs_information,jobs_finance,jobs_business_services,jobs_computer_services,new_business_all,new_business_likely_to_hire"
+          projection.series.values: "sector_NoDur,sector_Durbl,sector_Manuf,sector_Enrgy,sector_Chems,sector_BusEq,sector_Telcm,sector_Utils,sector_Shops,sector_Hlth,sector_Money,sector_Other,market_excess,bill_return,daily12_NoDur,daily12_Durbl,daily12_Manuf,daily12_Enrgy,daily12_Chems,daily12_BusEq,daily12_Telcm,daily12_Utils,daily12_Shops,daily12_Hlth,daily12_Money,daily12_Other,daily49_Agric,daily49_Food,daily49_Soda,daily49_Beer,daily49_Smoke,daily49_Toys,daily49_Fun,daily49_Books,daily49_Hshld,daily49_Clths,daily49_Hlth,daily49_MedEq,daily49_Drugs,daily49_Chems,daily49_Rubbr,daily49_Txtls,daily49_BldMt,daily49_Cnstr,daily49_Steel,daily49_FabPr,daily49_Mach,daily49_ElcEq,daily49_Autos,daily49_Aero,daily49_Ships,daily49_Guns,daily49_Gold,daily49_Mines,daily49_Coal,daily49_Oil,daily49_Util,daily49_Telcm,daily49_PerSv,daily49_BusSv,daily49_Hardw,daily49_Softw,daily49_Chips,daily49_LabEq,daily49_Paper,daily49_Boxes,daily49_Trans,daily49_Whlsl,daily49_Rtail,daily49_Meals,daily49_Banks,daily49_Insur,daily49_RlEst,daily49_Fin,daily49_Other,daily_market_excess,daily_bill_return,yield_1y,yield_10y,credit_spread,dollar_old,dollar_new,oil_wti,cpi,unemployment,layoffs_all,layoffs_information,layoffs_finance,layoffs_business_services,jobs_all,jobs_information,jobs_finance,jobs_business_services,jobs_computer_services,new_business_all,new_business_likely_to_hire,payroll_share_Food,payroll_share_Books,payroll_share_Clths,payroll_share_Hlth,payroll_share_MedEq,payroll_share_Drugs,payroll_share_Cnstr,payroll_share_Steel,payroll_share_Mach,payroll_share_Autos,payroll_share_Aero,payroll_share_Oil,payroll_share_Util,payroll_share_Telcm,payroll_share_PerSv,payroll_share_BusSv,payroll_share_Hardw,payroll_share_Softw,payroll_share_Chips,payroll_share_Paper,payroll_share_Trans,payroll_share_Whlsl,payroll_share_Rtail,payroll_share_Meals,payroll_share_Banks,payroll_share_Insur,payroll_share_Fin"
           storage.location.template: !Sub "s3://${Data}/store/observations/series=${!series}/"
         PartitionKeys: [{Name: series, Type: string}]
         StorageDescriptor:

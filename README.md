@@ -32,6 +32,12 @@ The 36-month window is a middle choice: 24 months leaves very few points for eac
 score. One month ahead keeps outcomes from overlapping. That setting was fixed before the run; the other five are in
 `results/recent.json`.
 
+## AI news and payroll: written, waiting for data
+
+`sector_signals/ai_news.py` tests whether industries moved after 20 big AI launches, and whether industries that spend more on
+pay gained from them. The dates (`docs/ai-events.md`) and the code were both fixed before any return was seen. It needs daily
+returns after 2021, which the collector now fetches. What others have already published is on the results page, with links.
+
 Open `results/index.html` for the full page. The numbers are in `results/results.json` and `results/recent.json`.
 
 ## Run it
@@ -41,6 +47,7 @@ python -m pip install -r requirements.txt
 python -m sector_signals analyze                 # uses real history that ships inside three Python packages
 python -m sector_signals recent                  # the 2008-forward test on short windows
 python -m sector_signals collect --store data    # downloads the free sources; run it again to add what is new
+python -m sector_signals ai --store data         # AI launches and payroll, on what you collected
 python -m sector_signals analyze --store data    # the same test on what you collected
 ```
 
@@ -89,4 +96,5 @@ results page shows test statistics only. `data/` is ignored by git.
 | `sector_signals/store.py` | append-only store, on a folder or S3 |
 | `sector_signals/features.py` | turns series into indicators with publication delays |
 | `sector_signals/analysis.py` | regressions, corrections, forecasts, trading test |
+| `sector_signals/ai_news.py` | the AI launch and payroll study |
 | `aws/`, `dist/` | the AWS setup, and the one file built from it |

@@ -4,6 +4,8 @@ from __future__ import annotations
 from datetime import date
 from html import escape
 
+from .ai_evidence import EVIDENCE
+from .ai_news import load_events
 from .features import LABELS
 from .sources import SECTOR_NAMES
 
@@ -34,6 +36,8 @@ th{font-weight:600;text-align:left;vertical-align:bottom}td,th{padding:7px 8px 7
 .key i{width:26px;height:13px;display:inline-block}
 .pair{display:grid;grid-template-columns:190px minmax(0,1fr) 62px;gap:12px;align-items:center;margin:9px 0;max-width:760px}
 .pair .bar{margin:0;height:18px}.pair:first-of-type .bar{background:var(--red)}
+.wide td:nth-child(-n+2){vertical-align:top;font-weight:600}.wide td:nth-child(2){white-space:nowrap}a{color:var(--slate)}
+summary{cursor:pointer;padding:10px 0;font-weight:600}.dates{columns:3 230px;padding-left:18px;font-size:14px}
 #tip{position:fixed;pointer-events:none;background:var(--ink);color:var(--bg);padding:6px 9px;font-size:13px;max-width:250px;display:none;z-index:2}
 h3{font-size:17px;margin:14px 0 4px}.scroll+p{margin-top:14px}
 @media(max-width:800px){.heat{min-width:660px}.heat th:first-child{position:sticky;left:0;width:150px;background:var(--bg);z-index:1}.lead,.maps{grid-template-columns:minmax(0,1fr);gap:20px}.pair{grid-template-columns:116px minmax(0,1fr) 54px}}
@@ -108,6 +112,22 @@ def recent_section(recent: dict, power: dict | None) -> str:
 """
 
 
+def ai_section() -> str:
+    launches = load_events()
+    rows = "".join(f"<tr><td>{escape(topic)}</td><td>{way}</td><td>{escape(finding)} "
+                   f'<a href="{escape(link)}">{escape(source)}</a></td></tr>'
+                   for topic, way, finding, source, link in EVIDENCE)
+    dates = "".join(f"<li>{d.strftime('%b')} {d.day}, {d.year}: {escape(n)}</li>"
+                    for d, n in zip(launches["date"], launches["name"]))
+    return f"""<section><h2>AI news, and whether lower payroll lifts returns</h2>
+<p>The idea: companies with big staffs use AI to cut pay and earn more, so sectors that spend most on people should gain from AI news. Published evidence is split. It helped at first, but in 2026 markets treated several data sellers and brokers as businesses AI could replace.</p>
+<div class=scroll><table class=wide><thead><tr><th>About</th><th>For the idea?</th><th>What was found</th></tr></thead><tbody>{rows}</tbody></table></div>
+<p>The three February 2026 rows were found by looking for falls, so they show that it happened and not that it is typical. Bloomberg is private and Vanguard is owned by its funds, so neither has a share price to test. Listed data sellers, brokers and fund managers stand in for them.</p>
+<p><strong>The proper test is written and waiting for data.</strong> It takes {len(launches)} launches, all listed before any returns were pulled, and compares each of 49 industries with the market over the launch day and the next five trading days. It then checks whether industries with a higher pay share in 2022 did better, and repeats everything on random dates to see what luck gives. Twenty launches is few: only large, repeated moves will stand out.</p>
+<details><summary>Show the {len(launches)} launches</summary><ul class=dates>{dates}</ul></details></section>
+"""
+
+
 def page(r: dict, recent: dict | None = None, power: dict | None = None) -> str:
     plan, trade, luck = r["plan"], r["trading"], r["luck"]
     pick, market = trade["indicator_pick"], trade["market"]
@@ -149,7 +169,7 @@ def page(r: dict, recent: dict | None = None, power: dict | None = None) -> str:
     return f"""<!DOCTYPE html>
 <html lang=en><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
 <title>Sector signals: first results</title>
-<meta name="claude:search" content="Research page that tests whether broad economic indicators came before US stock sectors beat or trailed the market. Shows how many links passed, two heat maps of the regressions, and a comparison with holding the whole market.">
+<meta name="claude:search" content="Research page that tests whether broad economic indicators came before US stock sectors beat or trailed the market. Also sets out published evidence on AI, payroll costs and markets. Shows how many links passed, two heat maps of the regressions, and a comparison with holding the whole market.">
 <link rel=stylesheet href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Source+Serif+4:wght@600&display=swap">
 <style>{CSS}</style></head><body><div id=tip role=status></div><main><div class=tab></div>
 <div class=lead><div><h1>{headline}</h1>
@@ -158,6 +178,7 @@ def page(r: dict, recent: dict | None = None, power: dict | None = None) -> str:
 <div class=funnel>{long_label}{funnel}</div></div>
 
 {recent_section(recent, power) if recent else ""}
+{ai_section() if recent else ""}
 <section><h2>{"The long test: what the regressions show" if recent else "What the regressions show"}</h2>
 <p>Each number is a t value: how far the link stands out from noise. Beyond about 2 in either direction looks interesting alone, but with {r['pairs']} tries a few will do so by luck. Compare the two maps: a real link would keep its color.</p>
 <div class=key><i style="{shade(4)}"></i>Sector beat the market after a higher reading <i style="{shade(-4)}"></i>Sector trailed it</div>

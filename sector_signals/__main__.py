@@ -1,4 +1,4 @@
-"""python -m sector_signals collect | load | analyze | recent"""
+"""python -m sector_signals collect | load | analyze | recent | ai"""
 from __future__ import annotations
 
 import argparse
@@ -6,7 +6,7 @@ import json
 import sys
 from pathlib import Path
 
-from . import analysis, features, report
+from . import ai_news, analysis, features, report
 from .collect import collect
 from .store import Store
 
@@ -37,6 +37,9 @@ def main(argv=None) -> int:
     l = commands.add_parser("load", help="add the data file that the AWS job makes")
     l.add_argument("file")
     l.add_argument("--store", default="data")
+    n = commands.add_parser("ai", help="how industries moved after big AI launches; needs collected data")
+    n.add_argument("--store", default="data")
+    n.add_argument("--out", default="results")
     args = parser.parse_args(argv)
 
     if args.command == "collect":
@@ -51,6 +54,12 @@ def main(argv=None) -> int:
         store = Store(args.store)
         for name, count in store.load_export(Path(args.file).read_bytes()).items():
             print(f"{name:18} {count:6} rows, through {store.as_of(name).index[-1]:%Y-%m-%d}")
+        return 0
+
+    if args.command == "ai":
+        result = ai_news.run(Store(args.store))
+        Path(args.out, "ai.json").write_text(json.dumps(result, indent=1, default=float))
+        print(json.dumps({k: result["main"][k] for k in ("launches", "payroll_link", "payroll_link_p")}, indent=1))
         return 0
 
     if args.command == "recent":

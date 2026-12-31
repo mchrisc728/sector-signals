@@ -33,7 +33,7 @@ The assumptions are guesses until it has run once. Set an AWS budget alert anywa
 
 1. When the stack says `CREATE_COMPLETE`, open its **Outputs** tab and the **FirstRun** link.
 2. Press **Test**. Any test event will do. It takes a minute or two.
-3. The answer lists all eight sources, each with "OK, through 2026-10" or "FAILED" and the reason. Good sources are saved even
+3. The answer lists all 14 sources, each with "OK, through 2026-10" or "FAILED" and the reason. Good sources are saved even
    when another fails, and pressing Test again is safe.
 
 A run started by hand shows as succeeded even if a source failed, so read the list. A weekly run with a failed source
@@ -48,6 +48,7 @@ Every run writes one file, `sector-signals-data.zip`. Open the **DataFile** link
 python -m sector_signals load sector-signals-data.zip --store data
 python -m sector_signals analyze --store data
 python -m sector_signals recent --store data
+python -m sector_signals ai --store data
 ```
 
 No access key is needed anywhere.

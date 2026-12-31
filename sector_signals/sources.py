@@ -42,6 +42,16 @@ Steel FabPr Mach ElcEq Autos Aero Ships Guns Gold Mines Coal Oil Util Telcm PerS
 Boxes Trans Whlsl Rtail Meals Banks Insur RlEst Fin Other""".split()
 DAILY_START = pd.Timestamp("2015-01-01")  # enough for a quiet year before every AI date we test
 CENSUS = "https://www.census.gov/econ/bfs/csv/bfs_monthly.csv"
+PAYROLL = "https://www2.census.gov/programs-surveys/susb/tables/2022/us_state_naics_detailedsizes_2022.txt"
+# French industry -> the Census industries closest to it. French groups go by older codes, so this is approximate.
+# Industries with no fair match (gold, coal, guns and so on) are left out.
+PAYROLL_CODES = {
+    "Food": ["311"], "Books": ["5131"], "Clths": ["315"], "Hlth": ["62"], "MedEq": ["3391"], "Drugs": ["3254"],
+    "Cnstr": ["23"], "Steel": ["331"], "Mach": ["333"], "Autos": ["3361", "3362", "3363"], "Aero": ["3364"],
+    "Oil": ["211", "324"], "Util": ["22"], "Telcm": ["517"], "PerSv": ["61", "81"], "BusSv": ["5411", "5412", "5416", "5418", "561"],
+    "Hardw": ["3341"], "Softw": ["5132", "5415"], "Chips": ["3344"], "Paper": ["322"], "Trans": ["48-49"], "Whlsl": ["42"],
+    "Rtail": ["44-45"], "Meals": ["72"], "Banks": ["522"], "Insur": ["524"], "Fin": ["523"],
+}
 BLS_MAIN = {"CUUR0000SA0": "cpi", "LNU04000000": "unemployment"}
 # Unadjusted figures. Thousands of layoffs and discharges, then thousands of people on payrolls.
 BLS_JOBS = {
@@ -179,6 +189,24 @@ def read_census(raw: bytes) -> dict[str, pd.Series]:
     return {name: _series(r) for name, r in rows.items() if r}
 
 
+def read_payroll(raw: bytes) -> dict[str, pd.Series]:
+    """Pay as a share of sales in 2022, the last full year before ChatGPT, for each industry above."""
+    pay, sales = {}, {}
+    for row in csv.DictReader(io.StringIO(raw.decode("latin-1"))):
+        if row["STATE"] != "00":
+            break  # the national rows come first
+        if row["ENTRSIZE"] == "01" and row["PAYR"].isdigit() and row["RCPT"].isdigit() and int(row["RCPT"]):
+            pay[row["NAICS"]], sales[row["NAICS"]] = int(row["PAYR"]), int(row["RCPT"])
+    out = {}
+    for industry, codes in PAYROLL_CODES.items():
+        if all(c in pay for c in codes):
+            share = sum(pay[c] for c in codes) / sum(sales[c] for c in codes)
+            out[f"payroll_share_{industry}"] = _series({pd.Timestamp("2022-12-31"): share})
+    if not out:
+        raise ValueError("Census payroll file: no national rows found")
+    return out
+
+
 # ---------- fetchers ----------
 
 def fetch_bls(names: dict[str, str], first_year: int, since: date | None, get=download) -> dict[str, pd.Series]:
@@ -224,5 +252,7 @@ SOURCES = [
     Source("bls_layoffs_payrolls", tuple(BLS_JOBS.values()), lambda since, get: fetch_bls(BLS_JOBS, 2000, since, get)),
     Source("census_new_businesses", ("new_business_all", "new_business_likely_to_hire"),
            lambda since, get: read_census(get(CENSUS))),
+    Source("census_payroll_2022", tuple(f"payroll_share_{i}" for i in PAYROLL_CODES),
+           lambda since, get: read_payroll(get(PAYROLL))),
 ]
 ALL_SERIES = [name for source in SOURCES for name in source.series]
